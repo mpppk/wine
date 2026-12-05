@@ -11,6 +11,11 @@ import type {
 	WineListCandidate,
 } from "#/lib/ai/wine-list-extraction";
 import {
+	type EncounterDay,
+	type EncounterDaysByWine,
+	findSameDayEncounter,
+} from "#/lib/drunk-wine/already-recorded";
+import {
 	normalizePhotoBoxEntries,
 	type PhotoBox,
 	type PhotoBoxEntry,
@@ -84,6 +89,13 @@ export interface ImportCardState {
 	 * 組み立ては変えない。
 	 */
 	primaryPhoto?: PrimaryPhotoSelection;
+	/**
+	 * 「同じ日に記録済み」で**自動的に**選択を外したか(#706)。利用者がチェックを
+	 * 触ったら false になる(`patchImportCard`)。undefined は誰も触っていない状態。撮影日を変えて記録済みでなくなったとき、
+	 * 自動で外したカードだけを選択に戻すための印——利用者が自分で外したカードまで
+	 * 勝手に戻さない。
+	 */
+	autoDeselected?: boolean;
 }
 
 /**
@@ -423,6 +435,68 @@ export function photoBoxesForDialogEdit(
  */
 export function detachExisting(card: ImportCardState): ImportCardState {
 	return card.existing ? { ...card, existing: undefined } : card;
+}
+
+/**
+ * カードへの変更を当てる。**選択を利用者が触ったら自動除外の印を外す**(#706)——
+ * 以後は撮影日を変えても、利用者の選んだ状態を上書きしない。
+ */
+export function patchImportCard(
+	card: ImportCardState,
+	patch: Partial<ImportCardState>,
+): ImportCardState {
+	return {
+		...card,
+		...patch,
+		...("selected" in patch ? { autoDeselected: false } : {}),
+	};
+}
+
+/**
+ * このカードの銘柄が、登録する日(`seenOn`)にもう記録済みか(#706)。既存一致の
+ * ない(新規作成になる)カードは対象外。判定は `findSameDayEncounter` に寄せる。
+ */
+export function alreadyRecordedForCard(
+	card: ImportCardState,
+	daysByWine: EncounterDaysByWine,
+	seenOn: string | null,
+): EncounterDay | null {
+	if (!card.existing) return null;
+	return findSameDayEncounter(daysByWine[card.existing.id], seenOn);
+}
+
+/**
+ * 「同じ日に記録済み」のカードを既定で選択から外す(#706)。体験記録の日付が
+ * 届いたとき・撮影日が変わったときに呼ぶ。
+ *
+ * - 記録済みで選択中のカード → 外して `autoDeselected` の印を付ける
+ * - 自動で外したが記録済みでなくなったカード(撮影日を変えた・銘柄を編集して
+ *   既存一致が外れた) → 選択に戻す
+ * - 利用者が自分で選んだ/外したカード(印なし) → 触らない
+ *
+ * 変化が無ければ同じ配列を返す(effect からの setState で再描画を回さないため)。
+ */
+export function applyAlreadyRecordedDefaults(
+	cards: ImportCardState[],
+	daysByWine: EncounterDaysByWine,
+	seenOn: string | null,
+): ImportCardState[] {
+	let changed = false;
+	const next = cards.map((card) => {
+		const recorded = alreadyRecordedForCard(card, daysByWine, seenOn) !== null;
+		// 印は3値: undefined = 誰も触っていない / true = 自動で外した /
+		// false = 利用者が選択を触った(以後は利用者の判断を優先して触らない)。
+		if (recorded && card.selected && card.autoDeselected === undefined) {
+			changed = true;
+			return { ...card, selected: false, autoDeselected: true };
+		}
+		if (!recorded && card.autoDeselected) {
+			changed = true;
+			return { ...card, selected: true, autoDeselected: undefined };
+		}
+		return card;
+	});
+	return changed ? next : cards;
 }
 
 /** レビュー画面のサマリ。 */

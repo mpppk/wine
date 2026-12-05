@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { WineListCandidate } from "#/lib/ai/wine-list-extraction";
 import { bulkRegisterFromScanInput } from "#/lib/import-batch/schema";
 import {
+	alreadyRecordedForCard,
+	applyAlreadyRecordedDefaults,
 	buildBulkRegisterInput,
 	buildImportCards,
 	detachExisting,
 	dialogIndexForDisplayPhoto,
 	displayPhotoForImportCard,
 	type ImportCardState,
+	patchImportCard,
 	photoBoxesForDialogEdit,
 	photosForImportCardDialog,
 	primarySelectionForDialogIndex,
@@ -855,5 +858,97 @@ describe("写真の中の枠(#693)", () => {
 		expect(input.items[0]?.sighting?.photoBoxes).toEqual([
 			{ photoIndex: 0, box: BOX },
 		]);
+	});
+});
+
+describe("同じ日に記録済みのカードの既定除外(#706)", () => {
+	const existing = {
+		id: "w1",
+		name: "Chablis",
+		vintage: null,
+		status: "spotted" as const,
+	};
+	const days = {
+		w1: [{ occurredOn: "2026-12-03", placeName: "エノテカ" }],
+	};
+
+	it("既存一致があり同じ日の記録があるカードを判定する", () => {
+		expect(
+			alreadyRecordedForCard(card({ existing }), days, "2026-12-03"),
+		).toEqual(days.w1[0]);
+		expect(alreadyRecordedForCard(card({ existing }), days, "2026-12-04")).toBe(
+			null,
+		);
+		// 新規作成になるカードは対象外
+		expect(alreadyRecordedForCard(card(), days, "2026-12-03")).toBeNull();
+	});
+
+	it("記録済みのカードを既定で選択から外し、印を付ける", () => {
+		const [next] = applyAlreadyRecordedDefaults(
+			[card({ existing })],
+			days,
+			"2026-12-03",
+		);
+		expect(next).toMatchObject({ selected: false, autoDeselected: true });
+	});
+
+	it("記録済みでないカードには触らない(変化が無ければ同じ配列を返す)", () => {
+		const cards = [card({ existing }), card()];
+		expect(applyAlreadyRecordedDefaults(cards, days, "2026-12-04")).toBe(cards);
+	});
+
+	it("撮影日を変えて記録済みでなくなったら、自動で外したカードだけ選択に戻す", () => {
+		const auto = applyAlreadyRecordedDefaults(
+			[card({ existing }), card({ existing, selected: false })],
+			days,
+			"2026-12-03",
+		);
+		const back = applyAlreadyRecordedDefaults(auto, days, "2026-12-04");
+		expect(back[0]).toMatchObject({ selected: true });
+		expect(back[0]?.autoDeselected).toBeUndefined();
+		// 最初から利用者が外していたカードは戻さない
+		expect(back[1]?.selected).toBe(false);
+	});
+
+	it("銘柄を編集して既存一致が外れたら、自動で外したカードは選択に戻る", () => {
+		const [auto] = applyAlreadyRecordedDefaults(
+			[card({ existing })],
+			days,
+			"2026-12-03",
+		);
+		if (!auto) throw new Error("unreachable");
+		const [back] = applyAlreadyRecordedDefaults(
+			[detachExisting(auto)],
+			days,
+			"2026-12-03",
+		);
+		expect(back?.selected).toBe(true);
+	});
+
+	it("利用者が選び直したカードは、記録済みでも外し直さない", () => {
+		const [auto] = applyAlreadyRecordedDefaults(
+			[card({ existing })],
+			days,
+			"2026-12-03",
+		);
+		if (!auto) throw new Error("unreachable");
+		const reselected = patchImportCard(auto, { selected: true });
+		expect(reselected.autoDeselected).toBe(false);
+		const [again] = applyAlreadyRecordedDefaults(
+			[reselected],
+			days,
+			"2026-12-03",
+		);
+		expect(again?.selected).toBe(true);
+	});
+
+	it("選択以外の変更では印を変えない", () => {
+		const [auto] = applyAlreadyRecordedDefaults(
+			[card({ existing })],
+			days,
+			"2026-12-03",
+		);
+		if (!auto) throw new Error("unreachable");
+		expect(patchImportCard(auto, { drunk: true }).autoDeselected).toBe(true);
 	});
 });
