@@ -24,7 +24,7 @@ function rowOf(entry: DrunkWineEntry, label: string) {
 describe("buildWineDetailRows", () => {
 	it("値が無い項目は行を作らず、状態だけを返す", () => {
 		expect(buildWineDetailRows(makeDrunkWineEntry())).toEqual([
-			{ label: "状態", value: "飲んだ" },
+			{ label: "状態", value: "手元にない" },
 		]);
 	});
 
