@@ -1,3 +1,4 @@
+import { appendPhotoFingerprints } from "#/components/cellar/photo-fingerprint-client";
 import { postImageForm } from "#/lib/images/form-client";
 import { MAX_PHOTOS_PER_IMPORT_BATCH } from "#/lib/place/schema";
 
@@ -55,6 +56,8 @@ export async function uploadImportBatchPhotos(
 	// 保存する写真は原寸のまま送る(解析用の縮小は解析にだけ使う。マイセラーの
 	// 写真アップロードと同じ方針)
 	for (const file of files) form.append("photo", file);
+	// 登録の確定なので、元写真の指紋も一緒に記録させる(#707)
+	await appendPhotoFingerprints(form, files);
 	await postImageForm("/api/import-batch-photos", form, {
 		fallbackMessage: "写真の保存に失敗しました",
 		maxPhotos: MAX_PHOTOS_PER_IMPORT_BATCH,

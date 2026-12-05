@@ -17,6 +17,7 @@ import type { LabelPrice, LabelReferenceLink } from "#/lib/ai/label-extraction";
 import type { LabelJobKind, LabelJobStatus } from "#/lib/ai/label-job";
 import type { PhotoKind } from "#/lib/ai/wine-list-extraction";
 import type { CreditLedgerType } from "#/lib/credit/types";
+import type { PhotoFingerprint } from "#/lib/drunk-wine/photo-fingerprint";
 import { DEFAULT_WINE_STATUS, type WineStatus } from "#/lib/drunk-wine/status";
 import { DEFAULT_PLACE_KIND, type PlaceKind } from "#/lib/place/place";
 import { user } from "./auth-schema";
@@ -751,6 +752,17 @@ export const labelAnalysisJob = sqliteTable(
 		newPlaceName: text("new_place_name"),
 		/** 投入時に入力された撮影日 "YYYY-MM-DD"。目撃記録の見かけた日になる(#498) */
 		seenOn: text("seen_on"),
+		/**
+		 * 解析に使った写真の指紋(#707)。**`photoKeys` と同じ順・同じ長さ**で、指紋の
+		 * 無い写真(再解析で読み直した保存済みの写真など)は null 要素。
+		 *
+		 * 解析しただけでは登録済みにしないので、写真をバッチ・ワインへ引き継ぐ時点
+		 * (`adoptLabelJobPhotos*`)まで持ち回り、そこで `photo_fingerprint` へ記録する。
+		 * 旧コードが作った行・指紋を送らなかった投入は null(= 記録しない)。
+		 */
+		photoFingerprints: text("photo_fingerprints", {
+			mode: "json",
+		}).$type<(PhotoFingerprint | null)[]>(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
@@ -1065,5 +1077,50 @@ export const aiChatMessage = sqliteTable(
 		),
 		// run から生まれた発言の引き当て(成功時の回答の復元・失敗試行の除外)
 		index("ai_chat_message_run_idx").on(table.runId),
+	],
+);
+
+/**
+ * 登録を確定した元写真1枚ぶんの指紋(Issue #707)。写真を選んだ時点で「この写真は
+ * 登録済み」と分かるようにし、AI解析の**前に**既定で除外するために持つ。
+ *
+ * 照合は「`sha256` か `takenAt` のどちらかが一致」(規則は
+ * `src/lib/drunk-wine/photo-fingerprint.ts` が SSOT)。**解析しただけの写真は載せない**
+ * ——登録の確定(バッチ・ワインへの写真の保存/引き継ぎ)のときだけ記録する。
+ *
+ * 登録元は `batchId` か `drunkWineId` のどちらか一方。取り消し・削除で指紋も消える
+ * (消した記録の写真を「登録済み」と言い続けると、登録し直す導線を塞ぐ)。
+ */
+export const photoFingerprint = sqliteTable(
+	"photo_fingerprint",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		/** 縮小前の元ファイルの SHA-256(16進小文字) */
+		sha256: text("sha256").notNull(),
+		/** EXIF の撮影日時 "YYYY-MM-DDTHH:MM:SS(.サブ秒)"。無い写真は null */
+		takenAt: text("taken_at"),
+		/** 一括登録バッチへ登録した写真 */
+		batchId: text("batch_id").references(() => importBatch.id, {
+			onDelete: "cascade",
+		}),
+		/** ワインの写真として登録した写真 */
+		drunkWineId: text("drunk_wine_id").references(() => drunkWine.id, {
+			onDelete: "cascade",
+		}),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		index("photo_fingerprint_user_sha256_idx").on(table.userId, table.sha256),
+		index("photo_fingerprint_user_taken_at_idx").on(
+			table.userId,
+			table.takenAt,
+		),
+		index("photo_fingerprint_batch_idx").on(table.batchId),
+		index("photo_fingerprint_drunk_wine_idx").on(table.drunkWineId),
 	],
 );

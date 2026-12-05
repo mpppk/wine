@@ -8,6 +8,7 @@ import {
 	drunkWine,
 	importBatch,
 	labelAnalysisJob,
+	photoFingerprint,
 	pushSubscription,
 } from "#/db/schema";
 import { AI_LABEL_GPT_MODEL } from "#/lib/ai/config";
@@ -27,6 +28,7 @@ import {
 } from "#/lib/errors";
 import { MAX_PHOTOS_PER_IMPORT_BATCH } from "#/lib/place/schema";
 import { bulkRegisterFromScan } from "#/lib/services/import-batch-service";
+import { findRegisteredPhotos } from "#/lib/services/photo-fingerprint-service";
 import { createPlace, listPlaces } from "#/lib/services/place-service";
 import { savePushSubscription } from "#/lib/services/push-service";
 import {
@@ -1365,5 +1367,80 @@ describe("実行経路", () => {
 		const rows = await ledgerRowsOf(userId);
 		expect(rows.some((r) => r.requestId?.endsWith(REFUND_SUFFIX))).toBe(true);
 		expect(rows.some((r) => r.requestId?.endsWith(SETTLE_SUFFIX))).toBe(false);
+	});
+});
+
+describe("写真の指紋 (#707)", () => {
+	const fp = (c: string) => ({
+		sha256: c.repeat(64),
+		takenAt: `2026-12-03T19:04:0${c === "a" ? 1 : 2}`,
+	});
+
+	/** 指紋付きで投入して成功させる(写真2枚。2枚目は指紋なし) */
+	async function submitWithFingerprints(userId: string) {
+		(env as unknown as { OPENROUTER_API_KEY?: string }).OPENROUTER_API_KEY =
+			"or-test";
+		const result = await submitLabelAnalysisJob(userId, [
+			{ ...photo(), fingerprint: fp("a") },
+			{ ...photo(), fingerprint: null },
+		]);
+		if (result.blocked) throw new Error("unexpected blocked");
+		stubOpenRouter();
+		await runLabelAnalysisJob(result.jobId);
+		return result.jobId;
+	}
+
+	const fingerprintRows = (userId: string) =>
+		db
+			.select()
+			.from(photoFingerprint)
+			.where(eq(photoFingerprint.userId, userId));
+
+	it("投入では写真と同じ順で持ち回るだけで、解析しただけでは登録済みにしない", async () => {
+		const userId = await seedPremiumUser();
+		const jobId = await submitWithFingerprints(userId);
+
+		expect((await jobRow(jobId))?.photoFingerprints).toEqual([fp("a"), null]);
+		expect(await fingerprintRows(userId)).toEqual([]);
+		expect(await findRegisteredPhotos(userId, [fp("a")])).toEqual([null]);
+	});
+
+	it("バッチへ引き継いだら(= 登録の確定)指紋を記録する", async () => {
+		const userId = await seedPremiumUser();
+		const jobId = await submitWithFingerprints(userId);
+		const batchId = await seedBatch(userId);
+
+		await adoptLabelJobPhotosToBatch(userId, jobId, batchId);
+
+		const rows = await fingerprintRows(userId);
+		expect(rows).toMatchObject([
+			{ sha256: fp("a").sha256, batchId, drunkWineId: null },
+		]);
+		const [found] = await findRegisteredPhotos(userId, [fp("a")]);
+		expect(found).not.toBeNull();
+	});
+
+	it("ワインへ引き継いだら指紋を記録し、引き継がない回は記録しない", async () => {
+		const userId = await seedPremiumUser();
+		const adopted = await submitWithFingerprints(userId);
+		const entryId = await seedEntry(userId);
+		await attachLabelAnalysisJobEntry(userId, adopted, entryId);
+		expect(await fingerprintRows(userId)).toMatchObject([
+			{ sha256: fp("a").sha256, drunkWineId: entryId, batchId: null },
+		]);
+
+		// 記録フォームから投入した回は、同じ写真をフォームが /api/wine-photos で保存して
+		// 指紋もそちらで記録する(#490)。ここで二重に記録しない
+		const other = await seedPremiumUser();
+		const notAdopted = await submitWithFingerprints(other);
+		await attachLabelAnalysisJobEntry(
+			other,
+			notAdopted,
+			await seedEntry(other),
+			{
+				adoptPhotos: false,
+			},
+		);
+		expect(await fingerprintRows(other)).toEqual([]);
 	});
 });

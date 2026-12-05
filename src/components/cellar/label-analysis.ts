@@ -1,3 +1,4 @@
+import { appendPhotoFingerprints } from "#/components/cellar/photo-fingerprint-client";
 import { downscaleForAnalysis } from "#/components/cellar/photo-resize";
 import { DEFAULT_LABEL_JOB_KIND, type LabelJobKind } from "#/lib/ai/label-job";
 import { MAX_PHOTOS_PER_ENTRY } from "#/lib/drunk-wine/photo";
@@ -92,6 +93,9 @@ export async function submitLabelAnalysisJob(
 	if (sighting?.newPlaceName)
 		form.append("newPlaceName", sighting.newPlaceName);
 	if (sighting?.seenOn) form.append("seenOn", sighting.seenOn);
+	// 元写真の指紋(#707)。解析に送るのは縮小版なので、縮小前の `File` から求めて添える。
+	// ジョブが持ち回り、写真がバッチ・ワインへ登録された時点で記録される
+	await appendPhotoFingerprints(form, sources);
 	return postImageForm<SubmitLabelAnalysisJobResult>(
 		"/api/label-analysis-jobs",
 		form,

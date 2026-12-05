@@ -5,7 +5,13 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ListChecksIcon, PencilIcon, SparklesIcon, XIcon } from "lucide-react";
+import {
+	CopyCheckIcon,
+	ListChecksIcon,
+	PencilIcon,
+	SparklesIcon,
+	XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
 	analyzeBlockReason,
@@ -35,11 +41,17 @@ import {
 	submitLabelAnalysisJob,
 } from "#/components/cellar/label-analysis";
 import { firstTakenOn } from "#/components/cellar/photo-exif";
+import { photoFingerprint } from "#/components/cellar/photo-fingerprint-client";
 import {
 	acceptPhotoFiles,
 	detachPhotoFiles,
 	remainingPhotoSlots,
 } from "#/components/cellar/photo-picker";
+import {
+	photosToLookUp,
+	registeredByLocalId,
+	splitRegisteredPhotos,
+} from "#/components/cellar/registered-photos";
 import { fetchBatchPhotoFiles } from "#/components/cellar/rescan-photos";
 import {
 	buildSingleWineHandoff,
@@ -94,6 +106,10 @@ import {
 	PHOTO_ACCEPT_ATTR,
 	PHOTO_FORMATS_LABEL_JA,
 } from "#/lib/drunk-wine/photo";
+import {
+	type PhotoFingerprint,
+	registeredPhotoLabel,
+} from "#/lib/drunk-wine/photo-fingerprint";
 import { duplicatePlaceNameMessage } from "#/lib/place/place";
 import { MAX_PHOTOS_PER_IMPORT_BATCH } from "#/lib/place/schema";
 import type {
@@ -104,7 +120,10 @@ import type { LabelJobSighting } from "#/lib/services/label-job-service";
 import type { PlaceEntry } from "#/lib/services/place-service";
 import { cn } from "#/lib/utils";
 import { adoptLabelJobPhotosToBatch } from "#/server/ai";
-import { listEncounterDaysForWines } from "#/server/drunk-wine";
+import {
+	findRegisteredPhotos,
+	listEncounterDaysForWines,
+} from "#/server/drunk-wine";
 import { bulkRegisterFromScan, undoImportBatch } from "#/server/place";
 
 // 写真からのワイン登録ウィザード(Issue #358)。「ワインを記録」(/cellar/new)の
@@ -143,6 +162,9 @@ interface RescanSource {
 	createdAt: number;
 }
 
+/** 登録済みの写真の照合結果のキャッシュキー(#707)。登録の完了で捨てる。 */
+const REGISTERED_PHOTOS_QUERY_KEY = "registered-photos";
+
 /** 選択中の写真1枚。プレビューURLは解放が要るので localId で同定する。 */
 interface PhotoItem {
 	localId: string;
@@ -154,6 +176,11 @@ interface PhotoItem {
 	 * ために持つ——足したつもりのページを撮り違えても気付けないため。
 	 */
 	source: "rescan" | "picked";
+	/**
+	 * 元ファイルの指紋(#707)。登録済みの写真かを照合する。再解析で読み直した
+	 * 保存済みの写真は元ファイルではないので null(照合しない)。
+	 */
+	fingerprint: PhotoFingerprint | null;
 }
 
 export interface PhotoRegisterWizardProps {
@@ -280,14 +307,46 @@ export function PhotoRegisterWizard({
 	// 「触られた」側に倒す(基準を復元値にすると、同じ日付が黙って落ちる)。
 	const defaultSeenOnRef = useRef(todayCalendarDate());
 
+	// ---- 登録済みの写真を既定で外す(#707) ----
+	//
+	// 選んだ写真の指紋を照合し、登録済みなら解析対象から外す(写真ごとに戻せる)。
+	// 解析・見積・記録フォームへの引き渡し・写真の保存は、すべて外した後の
+	// `activePhotos` を使う——どこか1つでも `photos` を使うと、外したはずの写真に
+	// クレジットを払う・登録してしまう。
+	const [includedAnyway, setIncludedAnyway] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
+	const lookups = photosToLookUp(photos);
+	const {
+		data: registeredResults,
+		isLoading: checkingRegistered,
+		isError: registeredCheckFailed,
+	} = useQuery({
+		queryKey: [
+			REGISTERED_PHOTOS_QUERY_KEY,
+			lookups.map((p) => p.fingerprint.sha256),
+		],
+		queryFn: () =>
+			findRegisteredPhotos({
+				data: { fingerprints: lookups.map((p) => p.fingerprint) },
+			}),
+		enabled: lookups.length > 0,
+		// 照合の失敗は「登録済みなし」と同じに倒す(解析の導線を止めない)
+		retry: false,
+	});
+	const registeredPhotos = registeredByLocalId(lookups, registeredResults);
+	const { active: activePhotos, excluded: excludedPhotos } =
+		splitRegisteredPhotos(photos, registeredPhotos, includedAnyway);
+
 	// 解析を押す前に「この枚数でいくら要るか」を出す。押してから残高不足で弾かれると、
 	// 写真を選び直す手間だけが無駄になる(サーバ側の予約 estimateWineListReserveTokens と
 	// 同じ式を共有するので、見積を変えても表示だけ古くなることはない)。
-	const requiredCredits = creditsForPhotos(route, photos.length);
+	const requiredCredits = creditsForPhotos(route, activePhotos.length);
 	// あと何枚足せるか。再解析では元バッチの写真を含めた残りになる(#428)
 	const remainingSlots = remainingPhotoSlots(photos.length);
 	// いま選んでいる写真の印。解析済みの印と一致する間は「同じ解析」なので押させない。
-	const photoKey = photoSetKey(photos.map((p) => p.localId));
+	// 登録済みとして外した写真は含めない(戻すと別の解析になる)。
+	const photoKey = photoSetKey(activePhotos.map((p) => p.localId));
 	// null = 未ログイン・取得中・取得失敗。残高0と区別できないので不足判定には使わない
 	const balance = useCreditBalanceValue();
 	const insufficientCredits = balance !== null && balance < requiredCredits;
@@ -317,6 +376,7 @@ export function PhotoRegisterWizard({
 						file,
 						previewUrl: URL.createObjectURL(file),
 						source: "rescan" as const,
+						fingerprint: null,
 					})),
 					...prev,
 				]);
@@ -447,15 +507,29 @@ export function PhotoRegisterWizard({
 			const takenOn = await firstTakenOn(detached.accepted);
 			if (takenOn) setSeenOn(takenOn);
 		}
+		// 元ファイルの指紋(#707)。選んだ時点で求めて、登録済みの写真かを照合する
+		const fingerprints = await Promise.all(
+			detached.accepted.map((file) => photoFingerprint(file)),
+		);
 		setPhotos((prev) => [
 			...prev,
-			...detached.accepted.map((file) => ({
+			...detached.accepted.map((file, index) => ({
 				localId: `p${newIdRef.current++}`,
 				file,
 				previewUrl: URL.createObjectURL(file),
 				source: "picked" as const,
+				fingerprint: fingerprints[index] ?? null,
 			})),
 		]);
+	};
+
+	const toggleIncludeAnyway = (localId: string) => {
+		setIncludedAnyway((prev) => {
+			const next = new Set(prev);
+			if (next.has(localId)) next.delete(localId);
+			else next.add(localId);
+			return next;
+		});
 	};
 
 	const removePhoto = (localId: string) => {
@@ -497,7 +571,7 @@ export function PhotoRegisterWizard({
 	const { mutate: analyze, isPending: isSubmittingJob } = useMutation({
 		mutationFn: () =>
 			submitLabelAnalysisJob(
-				photos.map((p) => p.file),
+				activePhotos.map((p) => p.file),
 				"wine_list",
 				// 完了を待たずに離脱しても場所・撮影日を復元できるようジョブに残す(#498)
 				sightingForJob(),
@@ -557,7 +631,7 @@ export function PhotoRegisterWizard({
 			onSwitchToManual(
 				buildSingleWineHandoff(
 					single,
-					photos.map((p) => p.file),
+					activePhotos.map((p) => p.file),
 					encounterHandoff(),
 				),
 			);
@@ -617,9 +691,10 @@ export function PhotoRegisterWizard({
 	const analyzeBlocked = analyzeBlockReason({
 		photoKey,
 		analyzedPhotoKey,
-		photoCount: photos.length,
+		photoCount: activePhotos.length,
 		analyzing: isAnalyzing,
-		loadingPhotos: loadingRescanPhotos,
+		// 登録済みかの照合が返るまでは押させない(外すはずの写真に払わせない)
+		loadingPhotos: loadingRescanPhotos || checkingRegistered,
 		insufficientCredits,
 		missingPlaceName: placeChoice === NEW_PLACE && !newPlaceName.trim(),
 	});
@@ -650,7 +725,7 @@ export function PhotoRegisterWizard({
 						// バッチへ載るのは常にその写真で、候補の `photoIndexes` もその配列を
 						// 指している。手元の枚数で申告すると、解析の後に写真を足した回に
 						// 「載る写真の枚数」とズレる(#482 / #617)。
-						photoCount: analyzedPhotoCount ?? photos.length,
+						photoCount: analyzedPhotoCount ?? activePhotos.length,
 					}),
 				}));
 			setRegistered(result);
@@ -674,7 +749,7 @@ export function PhotoRegisterWizard({
 				// 引き継げなかった回の逃げ道(判定は `resolveBatchPhotoFallback`)。
 				const fallback = resolveBatchPhotoFallback({
 					adopted,
-					localCount: photos.length,
+					localCount: activePhotos.length,
 					analyzedCount: analyzedPhotoCount,
 				});
 				if (fallback === "unavailable") {
@@ -685,7 +760,7 @@ export function PhotoRegisterWizard({
 				if (fallback === "upload") {
 					await uploadImportBatchPhotos(
 						result.batchId,
-						photos.map((p) => p.file),
+						activePhotos.map((p) => p.file),
 					);
 				}
 			} catch (e) {
@@ -701,6 +776,10 @@ export function PhotoRegisterWizard({
 			// リスクはもう無い(離脱ガードの対象から外す)。完了画面(取り消し導線)を出す。
 			doneRef.current = true;
 			setCompleted(true);
+			// 登録した写真はもう「登録済み」。続けて同じ写真を選んだら照合し直させる
+			void queryClient.invalidateQueries({
+				queryKey: [REGISTERED_PHOTOS_QUERY_KEY],
+			});
 		},
 		onError: (e: Error) => setError(e.message || "登録に失敗しました"),
 	});
@@ -720,7 +799,7 @@ export function PhotoRegisterWizard({
 	// カードの photoIndexes と同じ並びにする。選ぶ規則は `resolveReviewPhotoPreviews`
 	// の1箇所に寄せる（受け取り回はジョブの写真、手元がある回は手元を優先）。
 	const photoPreviews: readonly string[] = resolveReviewPhotoPreviews(
-		photos.map((p) => p.previewUrl),
+		activePhotos.map((p) => p.previewUrl),
 		receivedJob?.photoUrls,
 	);
 
@@ -762,45 +841,94 @@ export function PhotoRegisterWizard({
 						</Label>
 						{photos.length > 0 && (
 							<ul className="flex flex-wrap gap-3">
-								{photos.map((p, index) => (
-									<li
-										key={p.localId}
-										className="relative h-24 w-24 rounded-md border border-border"
-									>
-										<img
-											src={p.previewUrl}
-											alt={`写真${index + 1}`}
-											className="h-full w-full rounded-md object-cover"
-											width={96}
-											height={96}
-										/>
-										<span className="absolute left-1 top-1 rounded bg-foreground/80 px-1 py-0.5 text-[10px] font-medium leading-none text-background">
-											{index + 1}枚目
-										</span>
-										{p.source === "rescan" && (
-											// どれが元バッチの写真かが見えないと、足したつもりの
-											// ページを撮り違えても気付けない(#428)
-											<span className="absolute inset-x-0 bottom-0 rounded-b-md bg-foreground/70 py-0.5 text-center text-[10px] leading-none text-background">
-												元の写真
-											</span>
-										)}
-										<button
-											type="button"
-											aria-label={`写真${index + 1}を削除`}
-											// 解析中は写真を触らせない。走っているのは投入した時点の
-											// 写真なので、途中で増減すると結果と手元の写真がずれる。
-											disabled={isAnalyzing}
-											onClick={() => removePhoto(p.localId)}
-											className={cn(
-												"absolute right-1 top-1 rounded-full bg-foreground/70 p-1 text-background transition-colors hover:bg-foreground",
-												TAP_TARGET_44,
+								{photos.map((p, index) => {
+									const registeredPhoto = registeredPhotos.get(p.localId);
+									const excluded = excludedPhotos.includes(p);
+									return (
+										<li key={p.localId} className="flex w-24 flex-col gap-1">
+											<div className="relative h-24 w-24 rounded-md border border-border">
+												<img
+													src={p.previewUrl}
+													alt={`写真${index + 1}`}
+													className={cn(
+														"h-full w-full rounded-md object-cover",
+														// 外した写真は解析に使わないことが一目で分かるように薄くする
+														excluded && "opacity-40",
+													)}
+													width={96}
+													height={96}
+												/>
+												<span className="absolute left-1 top-1 rounded bg-foreground/80 px-1 py-0.5 text-[10px] font-medium leading-none text-background">
+													{index + 1}枚目
+												</span>
+												{p.source === "rescan" && (
+													// どれが元バッチの写真かが見えないと、足したつもりの
+													// ページを撮り違えても気付けない(#428)
+													<span className="absolute inset-x-0 bottom-0 rounded-b-md bg-foreground/70 py-0.5 text-center text-[10px] leading-none text-background">
+														元の写真
+													</span>
+												)}
+												<button
+													type="button"
+													aria-label={`写真${index + 1}を削除`}
+													// 解析中は写真を触らせない。走っているのは投入した時点の
+													// 写真なので、途中で増減すると結果と手元の写真がずれる。
+													disabled={isAnalyzing}
+													onClick={() => removePhoto(p.localId)}
+													className={cn(
+														"absolute right-1 top-1 rounded-full bg-foreground/70 p-1 text-background transition-colors hover:bg-foreground",
+														TAP_TARGET_44,
+													)}
+												>
+													<XIcon className="size-4" aria-hidden />
+												</button>
+												{registeredPhoto && (
+													<span className="absolute inset-x-0 bottom-0 rounded-b-md bg-amber-900/80 py-0.5 text-center text-[10px] leading-none text-white">
+														{excluded ? "除外中" : "登録済み"}
+													</span>
+												)}
+											</div>
+											{registeredPhoto && (
+												<>
+													<p className="text-[11px] leading-tight text-amber-800 dark:text-amber-300">
+														{registeredPhotoLabel(registeredPhoto)}
+													</p>
+													<button
+														type="button"
+														disabled={isAnalyzing}
+														aria-pressed={!excluded}
+														aria-label={`写真${index + 1}を${excluded ? "解析に含める" : "解析から外す"}`}
+														onClick={() => toggleIncludeAnyway(p.localId)}
+														className="text-left text-[11px] leading-tight underline underline-offset-2 disabled:opacity-50"
+													>
+														{excluded ? "解析に含める" : "外す"}
+													</button>
+												</>
 											)}
-										>
-											<XIcon className="size-4" aria-hidden />
-										</button>
-									</li>
-								))}
+										</li>
+									);
+								})}
 							</ul>
+						)}
+						{excludedPhotos.length > 0 && (
+							<p className="inline-flex items-start gap-1 text-sm text-amber-800 dark:text-amber-300">
+								<CopyCheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+								<span>
+									登録済みの写真{excludedPhotos.length}
+									枚を解析から外しました(クレジットの見積にも含めていません)。
+									同じ写真から記録し直す場合は、写真の下の「解析に含める」を押してください。
+								</span>
+							</p>
+						)}
+						{checkingRegistered && (
+							<p className="text-xs text-muted-foreground" aria-live="polite">
+								登録済みの写真か確認しています…
+							</p>
+						)}
+						{registeredCheckFailed && (
+							<p className="text-xs text-muted-foreground">
+								登録済みの写真かを確認できませんでした。選んだ写真はすべて解析に使います。
+							</p>
 						)}
 						<Input
 							id="register-photo"
@@ -927,7 +1055,7 @@ export function PhotoRegisterWizard({
 								onClick={() => {
 									const encounter = encounterHandoff();
 									onSwitchToManual({
-										...takePhotosForEntry(photos.map((p) => p.file)),
+										...takePhotosForEntry(activePhotos.map((p) => p.file)),
 										reason: "manual_choice",
 										...(encounter ? { encounter } : {}),
 									});
@@ -964,8 +1092,8 @@ export function PhotoRegisterWizard({
 						)}
 						<p className="text-xs text-muted-foreground">
 							AIが写真からワインを読み取ります。
-							{photos.length > 0
-								? `この${photos.length}枚の解析で最大${requiredCredits}クレジット`
+							{activePhotos.length > 0
+								? `この${activePhotos.length}枚の解析で最大${requiredCredits}クレジット`
 								: `写真1枚で最大${creditsForPhotos(route, 1)}クレジット、以降1枚ごとに+${
 										creditsForPhotos(route, 2) - creditsForPhotos(route, 1)
 									}クレジット`}

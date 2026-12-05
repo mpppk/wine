@@ -1343,6 +1343,7 @@ describe("写真のEXIF除去", () => {
 		const stored = new Uint8Array(await object.arrayBuffer());
 		expect(parseExifFromBytes(stored)).toEqual({
 			takenOn: null,
+			takenAt: null,
 			gps: null,
 		});
 	});

@@ -13,6 +13,8 @@ import {
 interface ExifBuildOptions {
 	littleEndian?: boolean;
 	dateTimeOriginal?: string | null;
+	/** SubSecTimeOriginal(0x9291)。既定は無し */
+	subSec?: string;
 	latRef?: string;
 	lonRef?: string;
 	/** 緯度の度分秒の分子/分母(分母0の異常系用)。既定は35°39'30" */
@@ -25,6 +27,7 @@ function buildTiff(options: ExifBuildOptions = {}): Uint8Array {
 	const {
 		littleEndian = true,
 		dateTimeOriginal = "2024:05:06 12:34:56",
+		subSec,
 		latRef = "N",
 		lonRef = "E",
 		latDms = [
@@ -93,16 +96,30 @@ function buildTiff(options: ExifBuildOptions = {}): Uint8Array {
 	if (dateTimeOriginal === null) {
 		u16(0);
 	} else {
-		u16(1);
+		u16(subSec === undefined ? 1 : 2);
 		u16(0x9003);
 		u16(2);
 		u32(dateTimeOriginal.length + 1);
 		const strOffPos = out.length;
 		u32(0);
+		let subSecOffPos = -1;
+		if (subSec !== undefined) {
+			// 8文字以上にして値をIFDの外(オフセット参照)に置く
+			u16(0x9291);
+			u16(2);
+			u32(subSec.length + 1);
+			subSecOffPos = out.length;
+			u32(0);
+		}
 		u32(0); // next IFD
 		patchU32(strOffPos, out.length);
 		ascii(dateTimeOriginal);
 		out.push(0);
+		if (subSec !== undefined) {
+			patchU32(subSecOffPos, out.length);
+			ascii(subSec);
+			out.push(0);
+		}
 	}
 
 	// GPS IFD
@@ -190,6 +207,20 @@ describe("parseExifFromBytes", () => {
 		expect(exif.gps?.longitude).toBeCloseTo(139 + 41 / 60 + 30 / 3600, 6);
 	});
 
+	it("撮影日時はサブ秒まで含めて返す(写真の指紋 #707)", () => {
+		expect(parseExifFromBytes(buildJpeg(buildTiff())).takenAt).toBe(
+			"2024-05-06T12:34:56",
+		);
+		expect(
+			parseExifFromBytes(buildJpeg(buildTiff({ subSec: "0123456" }))).takenAt,
+		).toBe("2024-05-06T12:34:56.0123456");
+		expect(
+			parseExifFromBytes(
+				buildJpeg(buildTiff({ littleEndian: false, subSec: "0123456" })),
+			).takenAt,
+		).toBe("2024-05-06T12:34:56.0123456");
+	});
+
 	it("BEでも同じく読める", () => {
 		const exif = parseExifFromBytes(
 			buildJpeg(buildTiff({ littleEndian: false })),
@@ -219,6 +250,7 @@ describe("parseExifFromBytes", () => {
 			buildJpeg(buildTiff({ dateTimeOriginal: "2024:02:31 12:00:00" })),
 		);
 		expect(exif.takenOn).toBeNull();
+		expect(exif.takenAt).toBeNull();
 	});
 
 	it("分母0のGPSは捨てる(0除算しない)", () => {
@@ -250,6 +282,7 @@ describe("parseExifFromBytes", () => {
 		]);
 		expect(parseExifFromBytes(bytes)).toEqual({
 			takenOn: null,
+			takenAt: null,
 			gps: null,
 		});
 	});
@@ -260,20 +293,22 @@ describe("parseExifFromBytes", () => {
 			parseExifFromBytes(
 				new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 			),
-		).toEqual({ takenOn: null, gps: null });
+		).toEqual({ takenOn: null, takenAt: null, gps: null });
 		expect(parseExifFromBytes(new Uint8Array([]))).toEqual({
 			takenOn: null,
+			takenAt: null,
 			gps: null,
 		});
 		// SOIだけで切れている
 		expect(parseExifFromBytes(new Uint8Array([0xff, 0xd8]))).toEqual({
 			takenOn: null,
+			takenAt: null,
 			gps: null,
 		});
 		// APP1の長さだけあって実体が無い
 		expect(
 			parseExifFromBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x20])),
-		).toEqual({ takenOn: null, gps: null });
+		).toEqual({ takenOn: null, takenAt: null, gps: null });
 	});
 });
 

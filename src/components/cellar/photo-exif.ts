@@ -1,4 +1,5 @@
 import { isCalendarDate } from "#/lib/date/calendar-date";
+import { exifTakenAt } from "#/lib/drunk-wine/photo-fingerprint";
 
 // 写真のEXIFから撮影日・GPSを読む(Issue #590)。ブラウザ側で動かす既存の
 // photo-resize / photo-picker と同層に置く——Workersランタイムではなく
@@ -16,6 +17,11 @@ export interface PhotoExif {
 	/** 撮影日 "YYYY-MM-DD"(DateTimeOriginal の日付部)。無い・壊れている場合は null */
 	takenOn: string | null;
 	/**
+	 * 撮影日時 "YYYY-MM-DDTHH:MM:SS(.サブ秒)"(DateTimeOriginal + SubSecTimeOriginal)。
+	 * 写真の指紋(#707)に使う。形は `exifTakenAt` が SSOT。無い・壊れている場合は null
+	 */
+	takenAt: string | null;
+	/**
 	 * GPS座標。場所マスタに座標列が無く逆ジオコーディングも範囲外のため、
 	 * このPRでは日時だけを自動入力に使い、GPSは将来のランドマーク特定用に
 	 * パースだけして返す(場所への反映はしない。方針はIssue #590に記録)。
@@ -23,7 +29,7 @@ export interface PhotoExif {
 	gps: PhotoGps | null;
 }
 
-const NO_EXIF: PhotoExif = { takenOn: null, gps: null };
+const NO_EXIF: PhotoExif = { takenOn: null, takenAt: null, gps: null };
 
 // ---- JPEG走査 ------------------------------------------------------------
 // SOI の後、SOS/EOI より前に現れる `Exif\0\0` ヘッダ付きAPP1だけを読む。
@@ -205,11 +211,16 @@ export function parseExifFromBytes(bytes: Uint8Array): PhotoExif {
 		const ifd0 = tiff.start + ifd0offset;
 
 		let takenOn: string | null = null;
+		let takenAt: string | null = null;
 		const exifOffset = readU32(tiff, ifd0, 0x8769);
 		if (exifOffset !== null) {
 			const exifIfd = tiff.start + exifOffset;
 			const raw = readAscii(tiff, exifIfd, 0x9003);
 			takenOn = raw ? (exifDateTimeToCalendarDate(raw) ?? null) : null;
+			// SubSecTimeOriginal(0x9291)。同じ秒に撮った写真を見分けるのに使う
+			takenAt = takenOn
+				? exifTakenAt(raw, readAscii(tiff, exifIfd, 0x9291))
+				: null;
 		}
 
 		let gps: PhotoGps | null = null;
@@ -238,7 +249,7 @@ export function parseExifFromBytes(bytes: Uint8Array): PhotoExif {
 				}
 			}
 		}
-		return { takenOn, gps };
+		return { takenOn, takenAt, gps };
 	} catch {
 		return NO_EXIF;
 	}
