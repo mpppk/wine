@@ -763,6 +763,15 @@ export const labelAnalysisJob = sqliteTable(
 		photoFingerprints: text("photo_fingerprints", {
 			mode: "json",
 		}).$type<(PhotoFingerprint | null)[]>(),
+		/**
+		 * 解析に使った写真ごとの日付 "YYYY-MM-DD"(#712)。**`photoKeys` と同じ順・同じ
+		 * 長さ**で、日付の無い写真は null 要素。EXIF の撮影日か、利用者が写真ごとに
+		 * 直した日付。受け取って開いた回(#498)に写真ごとの日付を復元するために持つ。
+		 * 旧コードが作った行・日付を送らなかった投入は null(= `seenOn` にそろう)。
+		 */
+		photoDates: text("photo_dates", { mode: "json" }).$type<
+			(string | null)[]
+		>(),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
