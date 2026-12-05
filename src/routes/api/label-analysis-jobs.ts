@@ -14,6 +14,10 @@ import {
 	readPhotoFiles,
 	requireApiSession,
 } from "#/lib/images/form-api";
+import {
+	PHOTO_DATES_FIELD,
+	parsePhotoDatesField,
+} from "#/lib/import-batch/photo-dates";
 import { reportServerException } from "#/lib/observability/server-exception";
 import {
 	MAX_PHOTOS_PER_IMPORT_BATCH,
@@ -116,12 +120,18 @@ export const Route = createFileRoute("/api/label-analysis-jobs")({
 					formData.get(PHOTO_FINGERPRINTS_FIELD),
 					files.length,
 				);
+				// 写真ごとの日付(#712)。同じく壊れていれば日付なしで受ける
+				const photoDates = parsePhotoDatesField(
+					formData.get(PHOTO_DATES_FIELD),
+					files.length,
+				);
 				try {
 					const photos = await Promise.all(
 						files.map(async (file, index) => ({
 							bytes: new Uint8Array(await file.arrayBuffer()),
 							mimeType: file.type,
 							fingerprint: fingerprints?.[index] ?? null,
+							takenOn: photoDates?.[index] ?? null,
 						})),
 					);
 					return apiJson(

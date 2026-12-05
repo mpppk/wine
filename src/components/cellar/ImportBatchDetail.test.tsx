@@ -18,6 +18,7 @@ const DETAIL: ImportBatchDetail = {
 	id: "b1",
 	placeName: "エノテカ 渋谷",
 	seenOn: "2026-08-01",
+	encounterDateRange: { from: "2026-08-01", to: "2026-08-01" },
 	photoUrls: ["/api/images/batch-0.jpg", "/api/images/batch-1.jpg"],
 	createdAt: 1_786_000_000_000,
 	createdEntries: [
@@ -34,17 +35,19 @@ const DETAIL: ImportBatchDetail = {
 			photoBoxes: [null],
 			createdAt: 1_786_000_000_000,
 			updatedAt: 1_786_000_000_000,
-			sighting: {
-				drank: false,
-				rating: null,
-				placeName: "エノテカ 渋谷",
-				seenOn: "2026-08-01",
-				price: 24000,
-				memo: null,
-				photoUrl: "/api/images/batch-0.jpg",
-				photoUrls: ["/api/images/batch-0.jpg", "/api/images/batch-1.jpg"],
-				photoBoxes: [null, null],
-			},
+			sightings: [
+				{
+					drank: false,
+					rating: null,
+					placeName: "エノテカ 渋谷",
+					seenOn: "2026-08-01",
+					price: 24000,
+					memo: null,
+					photoUrl: "/api/images/batch-0.jpg",
+					photoUrls: ["/api/images/batch-0.jpg", "/api/images/batch-1.jpg"],
+					photoBoxes: [null, null],
+				},
+			],
 		},
 	],
 	matchedSightings: [

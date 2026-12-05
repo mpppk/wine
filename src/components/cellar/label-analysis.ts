@@ -3,6 +3,7 @@ import { downscaleForAnalysis } from "#/components/cellar/photo-resize";
 import { DEFAULT_LABEL_JOB_KIND, type LabelJobKind } from "#/lib/ai/label-job";
 import { MAX_PHOTOS_PER_ENTRY } from "#/lib/drunk-wine/photo";
 import { postImageForm } from "#/lib/images/form-client";
+import { PHOTO_DATES_FIELD } from "#/lib/import-batch/photo-dates";
 import { MAX_PHOTOS_PER_IMPORT_BATCH } from "#/lib/place/schema";
 import type {
 	LabelAnalysisJobBadge,
@@ -85,6 +86,11 @@ export async function submitLabelAnalysisJob(
 	 * 完了を待たずに離脱した回の受け取りで場所・見かけた日が復元できない。
 	 */
 	sighting?: LabelJobSighting,
+	/**
+	 * 写真ごとの日付(#712)。`sources` と同じ順・同じ長さ。受け取って開いた回に
+	 * 写真ごとの日付を復元できるようジョブに残す。1枚も日付が無ければ送らない。
+	 */
+	photoDates?: readonly (string | null)[],
 ): Promise<SubmitLabelAnalysisJobResult> {
 	const form = await buildAnalysisForm(sources);
 	// 既定と同じでも送る(サーバ側の分岐が「省略 = label」に依存し続けないように)。
@@ -96,6 +102,13 @@ export async function submitLabelAnalysisJob(
 	// 元写真の指紋(#707)。解析に送るのは縮小版なので、縮小前の `File` から求めて添える。
 	// ジョブが持ち回り、写真がバッチ・ワインへ登録された時点で記録される
 	await appendPhotoFingerprints(form, sources);
+	if (
+		photoDates &&
+		photoDates.length === sources.length &&
+		photoDates.some((d) => d)
+	) {
+		form.append(PHOTO_DATES_FIELD, JSON.stringify(photoDates));
+	}
 	return postImageForm<SubmitLabelAnalysisJobResult>(
 		"/api/label-analysis-jobs",
 		form,

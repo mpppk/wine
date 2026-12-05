@@ -1444,3 +1444,31 @@ describe("写真の指紋 (#707)", () => {
 		expect(await fingerprintRows(other)).toEqual([]);
 	});
 });
+
+describe("写真ごとの日付 (#712)", () => {
+	it("投入した写真ごとの日付を写真と同じ順で残し、状態取得で返す", async () => {
+		const userId = await seedPremiumUser();
+		const result = await submitLabelAnalysisJob(userId, [
+			{ ...photo(), takenOn: "2026-12-01" },
+			{ ...photo(), takenOn: null },
+		]);
+		if (result.blocked) throw new Error("unexpected blocked");
+
+		expect((await jobRow(result.jobId))?.photoDates).toEqual([
+			"2026-12-01",
+			null,
+		]);
+		const view = await getLabelAnalysisJob(userId, result.jobId);
+		expect(view.photoDates).toEqual(["2026-12-01", null]);
+	});
+
+	it("1枚も日付が無ければ列ごと持たず、状態取得にも載せない", async () => {
+		const userId = await seedPremiumUser();
+		const result = await submitLabelAnalysisJob(userId, [photo(), photo()]);
+		if (result.blocked) throw new Error("unexpected blocked");
+
+		expect((await jobRow(result.jobId))?.photoDates).toBeNull();
+		const view = await getLabelAnalysisJob(userId, result.jobId);
+		expect(view.photoDates).toBeUndefined();
+	});
+});

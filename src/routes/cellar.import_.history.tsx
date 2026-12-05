@@ -17,6 +17,7 @@ import {
 	DialogTitle,
 } from "#/components/ui/dialog";
 import { formatDateTimeJst } from "#/lib/date/display";
+import { batchSeenOnLabel } from "#/lib/import-batch/photo-dates";
 import { requireAuthBeforeLoad } from "#/lib/route-guard";
 import type { ImportBatchSummary } from "#/lib/services/import-batch-service";
 import { listImportBatches, undoImportBatch } from "#/server/place";
@@ -88,7 +89,9 @@ function CellarImportHistoryPage() {
 									</p>
 									<p className="text-muted-foreground">
 										{batch.placeName ?? "場所の指定なし"}
-										{batch.seenOn && `・${batch.seenOn}に見かけた`}
+										{/* 別の日の写真が混ざっていれば期間で出す(#712) */}
+										{batchSeenOnLabel(batch.encounterDateRange, batch.seenOn) &&
+											`・${batchSeenOnLabel(batch.encounterDateRange, batch.seenOn)}に見かけた`}
 									</p>
 									<p className="flex items-center gap-1 text-muted-foreground">
 										<ImageIcon className="size-3.5" aria-hidden />

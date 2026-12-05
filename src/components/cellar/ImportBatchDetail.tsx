@@ -9,6 +9,7 @@ import { Button } from "#/components/ui/button";
 import { formatDateTimeJst } from "#/lib/date/display";
 import type { PhotoBox } from "#/lib/drunk-wine/photo-box";
 import { WINE_STATUS_LABELS_JA } from "#/lib/drunk-wine/status";
+import { batchSeenOnLabel } from "#/lib/import-batch/photo-dates";
 import type { ImportBatchDetail } from "#/lib/services/import-batch-service";
 
 // 一括登録バッチ1件の詳細(履歴の行からの遷移先)。**読み取り専用**——
@@ -85,6 +86,15 @@ export function ImportBatchDetailView({
 }: {
 	detail: ImportBatchDetail;
 }) {
+	// 別の日の写真が混ざっていれば期間で出す(#712)
+	const seenOnLabel = batchSeenOnLabel(
+		detail.encounterDateRange,
+		detail.seenOn,
+	);
+	// 既存の銘柄1件に日付ごとの記録が複数付きうる(#712)ので、記録ではなく銘柄で数える
+	const matchedWineCount = new Set(
+		detail.matchedSightings.map((sighting) => sighting.entryId),
+	).size;
 	return (
 		<main className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-10">
 			<div className="flex items-center gap-2">
@@ -107,12 +117,11 @@ export function ImportBatchDetailView({
 				</p>
 				<p className="text-muted-foreground">
 					{detail.placeName ?? "場所の指定なし"}
-					{detail.seenOn && `・${detail.seenOn}に見かけた`}
+					{seenOnLabel && `・${seenOnLabel}に見かけた`}
 				</p>
 				<p className="text-muted-foreground">
 					写真{detail.photoUrls.length}枚・新規{detail.createdEntries.length}件
-					{detail.matchedSightings.length > 0 &&
-						`・既存へ追加${detail.matchedSightings.length}件`}
+					{matchedWineCount > 0 && `・既存へ追加${matchedWineCount}件`}
 				</p>
 			</div>
 
@@ -191,23 +200,31 @@ export function ImportBatchDetailView({
 										photoBoxes={entry.photoBoxes}
 									/>
 								)}
-								{entry.sighting && (
+								{entry.sightings.length > 0 && (
 									<div className="flex flex-col gap-1 border-t border-border pt-3">
 										<p className="text-xs text-muted-foreground">
 											この登録で付けた記録
+											{/* 別の日の写真に写っていた銘柄は日付ごとに記録する(#712) */}
+											{entry.sightings.length > 1 &&
+												`(${entry.sightings.length}件)`}
 										</p>
-										<SightingLine
-											drank={entry.sighting.drank}
-											rating={entry.sighting.rating}
-											placeName={entry.sighting.placeName}
-											seenOn={entry.sighting.seenOn}
-											price={entry.sighting.price}
-											memo={entry.sighting.memo}
-											photoUrl={entry.sighting.photoUrl}
-											photoUrls={entry.sighting.photoUrls}
-											photoBoxes={entry.sighting.photoBoxes}
-											version={detail.createdAt}
-										/>
+										{entry.sightings.map((sighting, index) => (
+											<SightingLine
+												// 記録のIDは返していないので、日付順の位置で区別する
+												// biome-ignore lint/suspicious/noArrayIndexKey: 並びは日付順で固定。並べ替え・挿入は無い
+												key={index}
+												drank={sighting.drank}
+												rating={sighting.rating}
+												placeName={sighting.placeName}
+												seenOn={sighting.seenOn}
+												price={sighting.price}
+												memo={sighting.memo}
+												photoUrl={sighting.photoUrl}
+												photoUrls={sighting.photoUrls}
+												photoBoxes={sighting.photoBoxes}
+												version={detail.createdAt}
+											/>
+										))}
 									</div>
 								)}
 							</li>
