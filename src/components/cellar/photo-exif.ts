@@ -273,7 +273,7 @@ export async function readPhotoExif(file: Blob): Promise<PhotoExif> {
  * JPEG以外(PNG/WebP/GIF)はEXIFを持たないので読まずに null。`type` が空の
  * File(Androidの一部経路)だけは中身を見ないと分からないので読む。
  */
-export async function photoTakenOn(file: Blob): Promise<string | null> {
+async function photoTakenOn(file: Blob): Promise<string | null> {
 	const type = (file as File).type ?? "";
 	if (type !== "" && type !== "image/jpeg") return null;
 	return (await readPhotoExif(file)).takenOn;
