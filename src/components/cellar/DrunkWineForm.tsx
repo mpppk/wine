@@ -39,6 +39,7 @@ import {
 	type LabelDiffItem,
 } from "#/components/cellar/label-suggestion-diff";
 import { firstTakenOn } from "#/components/cellar/photo-exif";
+import { appendPhotoFingerprints } from "#/components/cellar/photo-fingerprint-client";
 import {
 	acceptPhotoFiles,
 	detachPhotoFiles,
@@ -175,10 +176,12 @@ async function syncPhotos(
 	const form = new FormData();
 	form.append("entryId", entryId);
 	const newIndex = new Map<string, number>();
+	const newFiles: File[] = [];
 	let i = 0;
 	for (const p of photos) {
 		if (p.kind === "new") {
 			form.append("photo", p.file);
+			newFiles.push(p.file);
 			// 一覧用サムネイルをブラウザ側で作って一緒に送る(#237)。生成に失敗しても
 			// 送らないだけで保存は続行できる(配信側が原寸へフォールバックする)。
 			const thumb = await downscaleImage(p.file, {
@@ -197,6 +200,9 @@ async function syncPhotos(
 			: { type: "new", index: newIndex.get(p.localId) },
 	);
 	form.append("layout", JSON.stringify(layout));
+	// 新しく足す写真(`photo` と同じ順)の元写真の指紋。ワインの写真として登録が
+	// 確定するので、同じ写真をもう一度選んだら「登録済み」と分かるよう記録させる(#707)
+	await appendPhotoFingerprints(form, newFiles);
 	const fallbackMessage = "写真のアップロードに失敗しました";
 	const body = await postImageForm<{ entry?: DrunkWineEntry }>(
 		"/api/wine-photos",

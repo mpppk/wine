@@ -2,6 +2,10 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { CELLAR_FILTER_IDS } from "#/lib/drunk-wine/filter";
 import { DRUNK_WINE_MAX_PAGE_SIZE } from "#/lib/drunk-wine/pagination";
+import {
+	MAX_FINGERPRINTS_PER_LOOKUP,
+	photoFingerprintSchema,
+} from "#/lib/drunk-wine/photo-fingerprint";
 import { drunkWineReferenceInputs } from "#/lib/drunk-wine/reference-inputs";
 import {
 	deleteDrunkWinesInput,
@@ -17,6 +21,7 @@ import {
 } from "#/lib/place/schema";
 import * as alreadyRecordedService from "#/lib/services/already-recorded-service";
 import * as drunkWineService from "#/lib/services/drunk-wine-service";
+import * as photoFingerprintService from "#/lib/services/photo-fingerprint-service";
 import { authMiddleware } from "./middleware";
 
 // マイセラーのRPC。全てユーザ固有データなので認証必須。
@@ -174,6 +179,28 @@ export const listEncounterDaysForWines = createServerFn({ method: "GET" })
 		alreadyRecordedService.listEncounterDaysForWines(
 			context.user.id,
 			data.wineIds,
+		),
+	);
+
+/**
+ * 選んだ写真が登録済みかを指紋で照合する(#707)。結果は入力と同じ順。
+ *
+ * 読み取りだが POST にする。指紋は1枚あたり100字ほどあり、写真ウィザードの上限まで
+ * 選ぶと GET のクエリ文字列には長すぎる。
+ */
+export const findRegisteredPhotos = createServerFn({ method: "POST" })
+	.middleware([authMiddleware])
+	.inputValidator(
+		z.object({
+			fingerprints: z
+				.array(photoFingerprintSchema)
+				.max(MAX_FINGERPRINTS_PER_LOOKUP),
+		}),
+	)
+	.handler(({ data, context }) =>
+		photoFingerprintService.findRegisteredPhotos(
+			context.user.id,
+			data.fingerprints,
 		),
 	);
 

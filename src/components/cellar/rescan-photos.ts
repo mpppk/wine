@@ -1,3 +1,4 @@
+import { markStoredPhotoCopy } from "#/components/cellar/photo-fingerprint-client";
 import {
 	ALLOWED_PHOTO_TYPES,
 	PHOTO_FORMATS_LABEL_JA,
@@ -44,7 +45,10 @@ export async function fetchBatchPhotoFiles(
 				`保存済みの写真の形式を扱えません(${PHOTO_FORMATS_LABEL_JA})`,
 			);
 		}
-		files.push(new File([blob], fileNameFor(url, index), { type: blob.type }));
+		const file = new File([blob], fileNameFor(url, index), { type: blob.type });
+		// 保存済みの写真の複製なので、元写真の指紋として扱わない(#707)
+		markStoredPhotoCopy(file);
+		files.push(file);
 	}
 	return files;
 }

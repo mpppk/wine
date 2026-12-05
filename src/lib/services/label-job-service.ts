@@ -28,6 +28,7 @@ import {
 	MAX_PHOTOS_PER_ENTRY,
 	resolveStoredPhotoMime,
 } from "#/lib/drunk-wine/photo";
+import type { PhotoFingerprint } from "#/lib/drunk-wine/photo-fingerprint";
 import {
 	BadRequestError,
 	NotFoundError,
@@ -55,6 +56,7 @@ import {
 	beginMeteredInference,
 	type MeteredInferenceReservation,
 } from "#/lib/services/metered-inference";
+import { recordPhotoFingerprints } from "#/lib/services/photo-fingerprint-service";
 import { sendPushToUser } from "#/lib/services/push-service";
 
 // エチケット解析ジョブのサービス層(Issue #460)。
@@ -76,6 +78,11 @@ export interface LabelJobPhotoInput {
 	bytes: Uint8Array;
 	/** クライアントの申告値。検証には使うが保存する Content-Type はここから採らない(#150) */
 	mimeType: string;
+	/**
+	 * 縮小前の元写真の指紋(#707)。解析しただけでは記録せず、ジョブが持ち回って
+	 * 写真がバッチ・ワインへ引き継がれた時点で記録する。指紋の無い写真は null / 未指定。
+	 */
+	fingerprint?: PhotoFingerprint | null;
 }
 
 export type SubmitLabelAnalysisJobResult =
@@ -290,6 +297,10 @@ export async function submitLabelAnalysisJob(
 			placeId: sighting?.placeId ?? null,
 			newPlaceName: sighting?.placeId ? null : (sighting?.newPlaceName ?? null),
 			seenOn: sighting?.seenOn ?? null,
+			// 写真と同じ順(#707)。1枚も無ければ列ごと null(= 引き継ぎで何も記録しない)
+			photoFingerprints: photos.some((p) => p.fingerprint)
+				? photos.map((p) => p.fingerprint ?? null)
+				: null,
 		});
 		// **行を作ってから enqueue する**。逆にするとコンシューマが行の無いジョブIDを
 		// 受け取りうる(キューは配信が速い)。行があって未配信なら stale で決着できるが、
@@ -747,6 +758,10 @@ async function adoptLabelJobPhotos(
 			and(eq(labelAnalysisJob.id, jobId), eq(labelAnalysisJob.userId, userId)),
 		);
 	await deletePhotoObjects(dropped, { userId, jobId, phase: "adopt-overflow" });
+	// 写真がワインに登録された = 登録の確定(#707)。引き継いだ写真の指紋だけ記録する
+	await recordPhotoFingerprints(userId, fingerprintsForKeys(job, adopted), {
+		drunkWineId: entryId,
+	});
 
 	logInfo("label analysis job photos adopted", {
 		userId,
@@ -756,6 +771,19 @@ async function adoptLabelJobPhotos(
 		dropped: dropped.length,
 	});
 	return { adopted: adopted.length };
+}
+
+/**
+ * 引き継いだ写真キーに対応する指紋(#707)。ジョブの指紋は `photoKeys` と同じ順で
+ * 持っているので、キーの位置で引く。指紋を持たないジョブ・長さの合わない古い行は空。
+ */
+function fingerprintsForKeys(
+	job: Pick<LabelAnalysisJobRow, "photoKeys" | "photoFingerprints">,
+	keys: readonly string[],
+): (PhotoFingerprint | null)[] {
+	const fingerprints = job.photoFingerprints;
+	if (!fingerprints || fingerprints.length !== job.photoKeys.length) return [];
+	return keys.map((key) => fingerprints[job.photoKeys.indexOf(key)] ?? null);
 }
 
 /**
@@ -796,6 +824,10 @@ export async function adoptLabelJobPhotosToBatch(
 			and(eq(labelAnalysisJob.id, jobId), eq(labelAnalysisJob.userId, userId)),
 		);
 	await deletePhotoObjects(dropped, { userId, jobId, phase: "adopt-overflow" });
+	// 写真がバッチに登録された = 登録の確定(#707)
+	await recordPhotoFingerprints(userId, fingerprintsForKeys(job, adopted), {
+		batchId,
+	});
 	logInfo("label analysis job photos adopted by batch", {
 		userId,
 		jobId,

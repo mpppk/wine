@@ -1,4 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
+import {
+	PHOTO_FINGERPRINTS_FIELD,
+	parsePhotoFingerprintsField,
+} from "#/lib/drunk-wine/photo-fingerprint";
 import { HttpError } from "#/lib/errors";
 import {
 	apiJson,
@@ -10,6 +14,7 @@ import {
 import { reportServerException } from "#/lib/observability/server-exception";
 import { MAX_PHOTOS_PER_IMPORT_BATCH } from "#/lib/place/schema";
 import { saveImportBatchPhotos } from "#/lib/services/import-batch-service";
+import { recordPhotoFingerprints } from "#/lib/services/photo-fingerprint-service";
 
 // 一括登録バッチの写真アップロード(Issue #358 の2段階目)。R2キーが batchId 依存
 // なので、bulkRegisterFromScan でバッチが確定してからこちらへ送る。
@@ -24,6 +29,7 @@ import { saveImportBatchPhotos } from "#/lib/services/import-batch-service";
 // FormData:
 //  - batchId=対象バッチID(本人所有のみ。所有権はサービス層で userId と突合)
 //  - photo=File(撮影順。この順が photoIndex になる)
+//  - fingerprints=元写真の指紋の JSON 配列(photo と同じ順・任意。#707)
 
 export const Route = createFileRoute("/api/import-batch-photos")({
 	server: {
@@ -56,6 +62,16 @@ export const Route = createFileRoute("/api/import-batch-photos")({
 								mimeType: file.type,
 							})),
 						),
+					);
+					// 登録の確定なので元写真の指紋も記録する(#707)。所有権は
+					// saveImportBatchPhotos が確かめ済み。失敗しても写真の保存は成功のまま
+					await recordPhotoFingerprints(
+						session.user.id,
+						parsePhotoFingerprintsField(
+							formData.get(PHOTO_FINGERPRINTS_FIELD),
+							files.length,
+						),
+						{ batchId },
 					);
 					return apiJson({ batch });
 				} catch (e) {
