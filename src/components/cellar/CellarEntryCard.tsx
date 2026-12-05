@@ -7,23 +7,32 @@ import { RatingStars } from "#/components/cellar/RatingStars";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent } from "#/components/ui/card";
 import { Checkbox } from "#/components/ui/checkbox";
-import { WINE_STATUS_LABELS_JA } from "#/lib/drunk-wine/status";
+import { isTasted } from "#/lib/drunk-wine/status";
 import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
 import { markWineDrunk } from "#/server/drunk-wine";
 
 // マイセラー一覧(/cellar)の1枚。ルートから切り出してあるのは、一覧に「何を出す・
 // 何を出さないか」(Issue #597: 生産者を出し、ヴィンテージを出さない)を
 // コンポーネント単位のテストで固定するため。
+//
+// サムネイル左上のバッジは「飲んだことがある」(体験記録 drank=1 が1件以上)だけを示す。
+// 所有状態(セラーにある / 手元にない …)は出さない。絞り込みチップの主軸が
+// 「飲んだことがある」なのに、バッジが別軸の所有状態だと食い違って見えるため。
+// 絞り込み中はチップで自明なので、「すべて」のときだけ出す(呼び出し側が
+// `showTastedBadge` で指定する)。
 export function EntryCard({
 	entry,
 	selectMode,
 	selected,
 	onToggleSelect,
+	showTastedBadge,
 }: {
 	entry: DrunkWineEntry;
 	selectMode: boolean;
 	selected: boolean;
 	onToggleSelect: (id: string) => void;
+	/** 「飲んだ」バッジを出すか。絞り込みが「すべて」のときだけ true にする */
+	showTastedBadge: boolean;
 }) {
 	const router = useRouter();
 	const drink = useMutation({
@@ -84,9 +93,11 @@ export function EntryCard({
 				</Card>
 			</Link>
 
-			<span className="pointer-events-none absolute left-2 top-2 rounded-full bg-foreground/80 px-2 py-0.5 text-[10px] font-medium leading-none text-background">
-				{WINE_STATUS_LABELS_JA[entry.status]}
-			</span>
+			{showTastedBadge && isTasted(entry) && (
+				<span className="pointer-events-none absolute left-2 top-2 rounded-full bg-foreground/80 px-2 py-0.5 text-[10px] font-medium leading-none text-background">
+					飲んだ
+				</span>
+			)}
 
 			{selectMode ? (
 				<Checkbox
