@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	exifDateTimeToCalendarDate,
-	firstTakenOn,
 	parseExifFromBytes,
+	photoTakenOnDates,
 	readPhotoExif,
 } from "./photo-exif";
 
@@ -326,28 +326,26 @@ describe("exifDateTimeToCalendarDate", () => {
 	});
 });
 
-describe("readPhotoExif / firstTakenOn", () => {
+describe("readPhotoExif / photoTakenOnDates", () => {
 	it("Fileから読める", async () => {
 		const exif = await readPhotoExif(jpegFile(buildJpeg(buildTiff())));
 		expect(exif.takenOn).toBe("2024-05-06");
 	});
 
-	it("JPEG以外は読まずに飛ばし、最初のEXIF日時を返す", async () => {
+	it("写真と同じ順で撮影日を返し、JPEG以外・EXIFなしは null(#712)", async () => {
 		const png = new File([new Uint8Array([1, 2, 3])], "a.png", {
 			type: "image/png",
 		});
 		const noExif = jpegFile(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
 		const withExif = jpegFile(buildJpeg(buildTiff()));
-		await expect(firstTakenOn([png, noExif, withExif])).resolves.toBe(
+		await expect(photoTakenOnDates([png, noExif, withExif])).resolves.toEqual([
+			null,
+			null,
 			"2024-05-06",
-		);
+		]);
 	});
 
-	it("全滅時はnull", async () => {
-		await expect(firstTakenOn([])).resolves.toBeNull();
-		const png = new File([new Uint8Array([1])], "a.png", {
-			type: "image/png",
-		});
-		await expect(firstTakenOn([png])).resolves.toBeNull();
+	it("空なら空配列", async () => {
+		await expect(photoTakenOnDates([])).resolves.toEqual([]);
 	});
 });

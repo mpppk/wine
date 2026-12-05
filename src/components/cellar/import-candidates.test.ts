@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { WineListCandidate } from "#/lib/ai/wine-list-extraction";
 import { bulkRegisterFromScanInput } from "#/lib/import-batch/schema";
 import {
-	alreadyRecordedForCard,
 	applyAlreadyRecordedDefaults,
 	buildBulkRegisterInput,
 	buildImportCards,
@@ -10,10 +9,13 @@ import {
 	dialogIndexForDisplayPhoto,
 	displayPhotoForImportCard,
 	type ImportCardState,
+	isFullyRecorded,
 	patchImportCard,
 	photoBoxesForDialogEdit,
 	photosForImportCardDialog,
 	primarySelectionForDialogIndex,
+	recordedDaysForCard,
+	recordedDaysLabel,
 	registrationPhotoIndexes,
 	resolveReviewPhotoPreviews,
 	summarizeImportCards,
@@ -873,14 +875,14 @@ describe("同じ日に記録済みのカードの既定除外(#706)", () => {
 	};
 
 	it("既存一致があり同じ日の記録があるカードを判定する", () => {
-		expect(
-			alreadyRecordedForCard(card({ existing }), days, "2026-12-03"),
-		).toEqual(days.w1[0]);
-		expect(alreadyRecordedForCard(card({ existing }), days, "2026-12-04")).toBe(
+		expect(recordedDaysForCard(card({ existing }), days, "2026-12-03")).toEqual(
+			{ dates: ["2026-12-03"], recorded: [days.w1[0]] },
+		);
+		expect(recordedDaysForCard(card({ existing }), days, "2026-12-04")).toBe(
 			null,
 		);
 		// 新規作成になるカードは対象外
-		expect(alreadyRecordedForCard(card(), days, "2026-12-03")).toBeNull();
+		expect(recordedDaysForCard(card(), days, "2026-12-03")).toBeNull();
 	});
 
 	it("記録済みのカードを既定で選択から外し、印を付ける", () => {
@@ -950,5 +952,108 @@ describe("同じ日に記録済みのカードの既定除外(#706)", () => {
 		);
 		if (!auto) throw new Error("unreachable");
 		expect(patchImportCard(auto, { drunk: true }).autoDeselected).toBe(true);
+	});
+});
+
+describe("写真ごとの日付と同じ日の記録の除外(#712)", () => {
+	const existing = {
+		id: "w1",
+		name: "Chablis",
+		vintage: null,
+		status: "spotted" as const,
+	};
+	const days = {
+		w1: [{ occurredOn: "2026-12-03", placeName: "エノテカ" }],
+	};
+	// 写真0 = 12/3、写真1 = 12/5
+	const photoDates = ["2026-12-03", "2026-12-05"];
+	const twoDays = (partial: Partial<ImportCardState> = {}) =>
+		card({ existing, photoIndexes: [0, 1], ...partial });
+
+	it("カードの日付は写っていた写真の日付で決まる", () => {
+		const recorded = recordedDaysForCard(
+			twoDays(),
+			days,
+			"2026-12-10",
+			photoDates,
+		);
+		expect(recorded).toEqual({
+			dates: ["2026-12-03", "2026-12-05"],
+			recorded: [days.w1[0]],
+		});
+		expect(isFullyRecorded(recorded)).toBe(false);
+		// 12/3 の写真にだけ写っていれば、すべて記録済み
+		expect(
+			isFullyRecorded(
+				recordedDaysForCard(
+					card({ existing, photoIndexes: [0] }),
+					days,
+					"2026-12-10",
+					photoDates,
+				),
+			),
+		).toBe(true);
+	});
+
+	it("一部の日付だけ記録済みならカードは外さず、文言で残りだけ足すと伝える", () => {
+		const cards = [twoDays()];
+		expect(
+			applyAlreadyRecordedDefaults(cards, days, "2026-12-10", photoDates),
+		).toBe(cards);
+		const recorded = recordedDaysForCard(
+			twoDays(),
+			days,
+			"2026-12-10",
+			photoDates,
+		);
+		if (!recorded) throw new Error("unreachable");
+		expect(recordedDaysLabel(recorded, "2026-12-10")).toBe(
+			"12/3(エノテカ)に記録済み。12/5の記録だけ追加します",
+		);
+	});
+
+	it("すべての日付が記録済みならカードごと外す", () => {
+		const [next] = applyAlreadyRecordedDefaults(
+			[card({ existing, photoIndexes: [0] })],
+			days,
+			"2026-12-10",
+			photoDates,
+		);
+		expect(next).toMatchObject({ selected: false, autoDeselected: true });
+	});
+
+	it("登録の入力に写真ごとの日付と、一部だけ記録済みの日付(skipDates)を載せる", () => {
+		const input = buildBulkRegisterInput([twoDays()], {
+			photoCount: 2,
+			seenOn: "2026-12-10",
+			photoDates,
+			encounterDays: days,
+		});
+		expect(input.photoDates).toEqual(photoDates);
+		expect(input.items[0]?.skipDates).toEqual(["2026-12-03"]);
+		expect(bulkRegisterFromScanInput.safeParse(input).success).toBe(true);
+	});
+
+	it("すべて記録済みでも利用者が選んだカードは、除かずに全部作る", () => {
+		const input = buildBulkRegisterInput(
+			[card({ existing, photoIndexes: [0] })],
+			{ photoCount: 2, photoDates, encounterDays: days },
+		);
+		expect(input.items[0]?.skipDates).toBeUndefined();
+	});
+
+	it("写真ごとの日付が1つも無い・枚数と合わないなら送らない", () => {
+		expect(
+			buildBulkRegisterInput([card()], {
+				photoCount: 2,
+				photoDates: [null, null],
+			}).photoDates,
+		).toBeUndefined();
+		expect(
+			buildBulkRegisterInput([card()], {
+				photoCount: 2,
+				photoDates: ["2026-12-03"],
+			}).photoDates,
+		).toBeUndefined();
 	});
 });

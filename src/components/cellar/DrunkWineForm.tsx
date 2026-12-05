@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	ArrowLeftIcon,
 	ArrowRightIcon,
+	CalendarIcon,
 	SparklesIcon,
 	XIcon,
 } from "lucide-react";
@@ -38,7 +39,7 @@ import {
 	buildLabelDiffs,
 	type LabelDiffItem,
 } from "#/components/cellar/label-suggestion-diff";
-import { firstTakenOn } from "#/components/cellar/photo-exif";
+import { photoTakenOnDates } from "#/components/cellar/photo-exif";
 import { appendPhotoFingerprints } from "#/components/cellar/photo-fingerprint-client";
 import {
 	acceptPhotoFiles,
@@ -69,6 +70,8 @@ import {
 	CREDIT_BALANCE_QUERY_KEY,
 	useCreditBalanceValue,
 } from "#/lib/credit/use-credit";
+import { todayCalendarDate } from "#/lib/date/calendar-date";
+import { formatShortCalendarDate } from "#/lib/drunk-wine/already-recorded";
 import { hasDrunkWinePatch } from "#/lib/drunk-wine/fields";
 import {
 	MAX_PHOTO_SIZE_LABEL,
@@ -85,6 +88,7 @@ import {
 } from "#/lib/drunk-wine/references";
 import { postImageForm } from "#/lib/images/form-client";
 import { imageKeyFromPath, imagePathForKey } from "#/lib/images/signed-url";
+import { distinctDates, latestDate } from "#/lib/import-batch/photo-dates";
 import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
 import type { PlaceEntry } from "#/lib/services/place-service";
 import { cn } from "#/lib/utils";
@@ -113,6 +117,12 @@ export interface DrunkWineFormProps {
 	initialValues?: DrunkWineFieldsValue;
 	/** 新規作成時にフォームへ添付済みにする写真。`entry` 指定時は無視する。 */
 	initialPhotoFiles?: File[];
+	/**
+	 * 引き継いだ写真ごとの撮影日(#712)。`initialPhotoFiles` と同じ順。写真の実体が
+	 * 無い回(受け取ったジョブ)は解析に使った写真の日付。別の日の写真が混ざって
+	 * いたら記録の日付を確かめるよう知らせるのに使う(日付は `initialEncounter` 側)。
+	 */
+	initialPhotoDates?: (string | null)[];
 	/**
 	 * 体験記録の入力に出す場所の候補(#495)。新規作成時の「記録」セクションの
 	 * 選択肢になる。編集時は EncounterList が銘柄の外で担当するので渡さない。
@@ -224,6 +234,7 @@ export function DrunkWineForm({
 	recordSlot,
 	initialValues,
 	initialPhotoFiles,
+	initialPhotoDates,
 	places,
 	initialEncounter,
 	initialReferences,
@@ -270,6 +281,19 @@ export function DrunkWineForm({
 			previewUrl: URL.createObjectURL(file),
 		}));
 	});
+	// 写真ごとの撮影日(#712)。新規作成で別の日の写真が混ざっていたら、記録の日付を
+	// 確かめるよう知らせる。引き継いだ写真はウィザードで決めた日付(直した日付を含む)、
+	// フォームで足した写真は EXIF から読む。
+	const [photoDateById, setPhotoDateById] = useState<
+		Record<string, string | null>
+	>(() =>
+		Object.fromEntries(
+			(initialPhotoFiles ?? []).map((_, i) => [
+				`h${i}`,
+				initialPhotoDates?.[i] ?? null,
+			]),
+		),
+	);
 	const [error, setError] = useState("");
 	const [analyzeNotice, setAnalyzeNotice] = useState("");
 	const [showInsufficient, setShowInsufficient] = useState(false);
@@ -325,6 +349,18 @@ export function DrunkWineForm({
 			? p.previewUrl
 			: `${imagePathForKey(thumbKeyForPhotoKey(p.key))}?v=${photoVersion}`;
 
+	// 新規作成で記録に付く写真の撮影日(#712)。写真の実体が無い引き継ぎ(受け取った
+	// ジョブ)は、解析に使った写真の日付を使う
+	const today = todayCalendarDate();
+	const mixedPhotoDates = distinctDates([
+		...photos.flatMap((p) =>
+			p.kind === "new" ? [photoDateById[p.localId] ?? null] : [],
+		),
+		...((initialPhotoFiles ?? []).length === 0
+			? (initialPhotoDates ?? [])
+			: []),
+	]);
+
 	const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		const files = Array.from(e.target.files ?? []);
 		// 同じファイルを続けて選べるよう、また選択と実アップロードが乖離しないよう毎回リセット
@@ -347,25 +383,31 @@ export function DrunkWineForm({
 		// EXIFの撮影日を日付欄へ自動入力する(Issue #590)。**新規作成で・空欄だけ**。
 		// 既に入力済み・編集時・記録済み(#490で下書き欄が消えた後)は触らない。
 		// EXIFなし・取得失敗時は黙って空欄のまま。
+		// 入れるのは**一番新しい**撮影日(#712。写真ウィザードの引き継ぎとそろえる)。
+		const takenOnDates = await photoTakenOnDates(detached.accepted);
 		if (!entry && !savedEntry) {
-			const takenOn = await firstTakenOn(detached.accepted);
+			const takenOn = latestDate(takenOnDates);
 			if (takenOn) {
 				setEncounterDraft((d) =>
 					d.occurredOn ? d : { ...d, occurredOn: takenOn },
 				);
 			}
 		}
-		setPhotos((prev) => [
+		const added = detached.accepted.map(
+			(file): PhotoItem => ({
+				localId: `n${newIdRef.current++}`,
+				kind: "new",
+				file,
+				previewUrl: URL.createObjectURL(file),
+			}),
+		);
+		setPhotoDateById((prev) => ({
 			...prev,
-			...detached.accepted.map(
-				(file): PhotoItem => ({
-					localId: `n${newIdRef.current++}`,
-					kind: "new",
-					file,
-					previewUrl: URL.createObjectURL(file),
-				}),
+			...Object.fromEntries(
+				added.map((p, i) => [p.localId, takenOnDates[i] ?? null]),
 			),
-		]);
+		}));
+		setPhotos((prev) => [...prev, ...added]);
 	};
 
 	const removePhoto = (localId: string) => {
@@ -1027,6 +1069,23 @@ export function DrunkWineForm({
 							title="記録(任意)"
 							description="出会った日や場所、飲んだときは感想を入れると、体験記録として保存されます。まだ何も無ければ空のままで構いません。"
 						>
+							{mixedPhotoDates.length > 1 && (
+								// 別の日の写真が混ざっている(#712)。記録は1件なので日付は
+								// 1つしか入らない——自動で入れた日付で良いか確かめてもらう
+								<p className="mb-3 inline-flex items-start gap-1 text-sm text-amber-800 dark:text-amber-300">
+									<CalendarIcon
+										className="mt-0.5 size-4 shrink-0"
+										aria-hidden
+									/>
+									<span>
+										別の日に撮った写真が混ざっています(
+										{mixedPhotoDates
+											.map((date) => formatShortCalendarDate(date, today))
+											.join("・")}
+										)。日付が合っているか確かめてください。
+									</span>
+								</p>
+							)}
 							<EncounterFields
 								value={encounterDraft}
 								onChange={(patch) =>

@@ -208,6 +208,7 @@ function CellarNewPage() {
 			// 撮影日を入力していれば、その内容が初期値に入っている。
 			places={places}
 			{...(manual.encounter ? { initialEncounter: manual.encounter } : {})}
+			{...(manual.photoDates ? { initialPhotoDates: manual.photoDates } : {})}
 			{...(manual.references ? { initialReferences: manual.references } : {})}
 			// 保存できた時点で、このジョブが解析に使った写真を引き継ぐ(#474)。
 			{...(labelJob?.jobId ? { sourceLabelJobId: labelJob.jobId } : {})}
@@ -269,6 +270,10 @@ function CellarNewPage() {
 										// 投入時に入力した場所・撮影日を選び直させない(#498)。
 										...(labelJob.sighting
 											? { sighting: labelJob.sighting }
+											: {}),
+										// 写真ごとの日付(#712)。記録の日付を写っていた写真の日付で決める
+										...(labelJob.photoDates
+											? { photoDates: labelJob.photoDates }
 											: {}),
 										// 受け取り回のレビューでも手元写真のサムネイルを出す(#612)。
 										// ジョブが解析に使った写真の表示URLで、単体記録フォームの
