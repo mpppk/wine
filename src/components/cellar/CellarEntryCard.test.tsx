@@ -18,7 +18,7 @@ const { EntryCard } = await import("./CellarEntryCard");
 
 afterEach(() => cleanup());
 
-function renderCard(entry: DrunkWineEntry) {
+function renderCard(entry: DrunkWineEntry, showTastedBadge = true) {
 	return render(
 		createElement(
 			QueryClientProvider,
@@ -28,6 +28,7 @@ function renderCard(entry: DrunkWineEntry) {
 				selectMode: false,
 				selected: false,
 				onToggleSelect: () => {},
+				showTastedBadge,
 			}),
 		),
 	);
@@ -46,5 +47,34 @@ describe("EntryCard", () => {
 	it("生産者が無いときは生産者行もヴィンテージ行も出さない", () => {
 		const { container } = renderCard(makeDrunkWineEntry({ vintage: 2020 }));
 		expect(container.textContent).not.toContain("2020");
+	});
+});
+
+// サムネイル左上のバッジは「飲んだことがある」だけを示し、所有状態は出さない。
+// 絞り込みチップの主軸(飲んだことがある)と食い違わないようにするため。
+describe("EntryCard の飲んだバッジ", () => {
+	it("飲んだ記録があれば「飲んだ」を出す(所有状態は出さない)", () => {
+		const { container } = renderCard(
+			makeDrunkWineEntry({ status: "owned", tastingCount: 1 }),
+		);
+		const badge = container.querySelector("span.absolute");
+		expect(badge?.textContent).toBe("飲んだ");
+		expect(container.textContent).not.toContain("セラーにある");
+	});
+
+	it("所有状態が finished でも飲んだ記録が無ければ出さない", () => {
+		const { container } = renderCard(
+			makeDrunkWineEntry({ status: "finished", tastingCount: 0 }),
+		);
+		expect(container.querySelector("span.absolute")).toBeNull();
+		expect(container.textContent).not.toContain("手元にない");
+	});
+
+	it("「すべて」以外の絞り込み中(showTastedBadge=false)は出さない", () => {
+		const { container } = renderCard(
+			makeDrunkWineEntry({ status: "finished", tastingCount: 2 }),
+			false,
+		);
+		expect(container.querySelector("span.absolute")).toBeNull();
 	});
 });

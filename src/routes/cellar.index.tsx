@@ -347,6 +347,7 @@ function CellarPage() {
 								selectMode={selectMode}
 								selected={selected.has(entry.id)}
 								onToggleSelect={toggleSelect}
+								showTastedBadge={filter === "all"}
 							/>
 						))}
 					</div>
