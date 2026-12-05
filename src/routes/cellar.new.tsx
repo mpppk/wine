@@ -222,6 +222,18 @@ function CellarNewPage() {
 		/>
 	);
 
+	const manualSection = manual && (
+		<div className="flex flex-col gap-6">
+			<ManualNotice
+				start={manual}
+				{...(canGoBackToPhotos
+					? { onBack: () => setConfirmBackOpen(true) }
+					: {})}
+			/>
+			{manualForm}
+		</div>
+	);
+
 	return (
 		<main className="mx-auto max-w-2xl px-4 py-10">
 			<div className="mb-6 flex items-center gap-2">
@@ -274,34 +286,27 @@ function CellarNewPage() {
 				</div>
 			)}
 
-			{manual && (
-				<div className="flex flex-col gap-6">
-					<ManualNotice
-						start={manual}
-						{...(canGoBackToPhotos
-							? { onBack: () => setConfirmBackOpen(true) }
-							: {})}
-					/>
-					{manual.reason === "label_job" &&
-					labelJob?.suggestions &&
-					manual.values ? (
-						// 解析結果が既存セラーの銘柄と一致したら、フォームの前に
-						// 「既存に記録を追加 / 記録済み」を出す(#706)。
-						<ExistingWineMatchGate
-							jobId={labelJob.jobId}
-							suggestions={labelJob.suggestions}
-							encounter={encounterForExistingMatch(
-								manual.encounter,
-								labelJob.createdAt,
-							)}
-						>
-							{manualForm}
-						</ExistingWineMatchGate>
-					) : (
-						manualForm
-					)}
-				</div>
-			)}
+			{manual &&
+				(manual.reason === "label_job" &&
+				labelJob?.suggestions &&
+				manual.values ? (
+					// 解析結果が既存セラーの銘柄と一致したら、案内とフォームの代わりに
+					// 「既存に記録を追加 / 記録済み」を出す(#706)。案内の「内容を確認して
+					// 保存してください」は、既定で保存させないこのパネルと食い違うので
+					// 一緒に隠す。
+					<ExistingWineMatchGate
+						jobId={labelJob.jobId}
+						suggestions={labelJob.suggestions}
+						encounter={encounterForExistingMatch(
+							manual.encounter,
+							labelJob.createdAt,
+						)}
+					>
+						{manualSection}
+					</ExistingWineMatchGate>
+				) : (
+					manualSection
+				))}
 
 			{/*
 			  戻る操作は必ず確認を挟む。フォームの未保存判定はフォームの中にあり、
