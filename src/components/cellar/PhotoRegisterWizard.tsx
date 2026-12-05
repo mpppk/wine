@@ -1,4 +1,9 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+	keepPreviousData,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ListChecksIcon, PencilIcon, SparklesIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -14,10 +19,13 @@ import {
 } from "#/components/cellar/encounter-payload";
 import { ImportCandidateCard } from "#/components/cellar/ImportCandidateCard";
 import {
+	alreadyRecordedForCard,
+	applyAlreadyRecordedDefaults,
 	buildBulkRegisterInput,
 	buildImportCards,
 	detachExisting,
 	type ImportCardState,
+	patchImportCard,
 	resolveReviewPhotoPreviews,
 	summarizeImportCards,
 	validateImportCards,
@@ -80,6 +88,7 @@ import {
 } from "#/lib/credit/use-credit";
 import { todayCalendarDate } from "#/lib/date/calendar-date";
 import { formatDateTimeJst } from "#/lib/date/display";
+import { alreadyRecordedLabel } from "#/lib/drunk-wine/already-recorded";
 import {
 	MAX_PHOTO_SIZE_LABEL,
 	PHOTO_ACCEPT_ATTR,
@@ -95,6 +104,7 @@ import type { LabelJobSighting } from "#/lib/services/label-job-service";
 import type { PlaceEntry } from "#/lib/services/place-service";
 import { cn } from "#/lib/utils";
 import { adoptLabelJobPhotosToBatch } from "#/server/ai";
+import { listEncounterDaysForWines } from "#/server/drunk-wine";
 import { bulkRegisterFromScan, undoImportBatch } from "#/server/place";
 
 // 写真からのワイン登録ウィザード(Issue #358)。「ワインを記録」(/cellar/new)の
@@ -371,10 +381,50 @@ export function PhotoRegisterWizard({
 	const updateCard = (localId: string, patch: Partial<ImportCardState>) => {
 		setCards(
 			(prev) =>
-				prev?.map((c) => (c.localId === localId ? { ...c, ...patch } : c)) ??
-				null,
+				prev?.map((c) =>
+					c.localId === localId ? patchImportCard(c, patch) : c,
+				) ?? null,
 		);
 	};
+
+	// ---- 同じ日に記録済みの銘柄を既定で除外する(#706) ----
+	//
+	// 既存一致した銘柄の体験記録の日付を**レビューを開いた時点で**引き直す。解析
+	// ジョブの結果は後から受け取れるので、解析時点の情報で判定すると、その間に
+	// 登録した分を見落とす。
+	const existingWineIds = [
+		...new Set(
+			(cards ?? []).flatMap((c) => (c.existing ? [c.existing.id] : [])),
+		),
+	].sort();
+	const { data: encounterDays } = useQuery({
+		queryKey: ["encounter-days", existingWineIds],
+		queryFn: () =>
+			listEncounterDaysForWines({ data: { wineIds: existingWineIds } }),
+		enabled: existingWineIds.length > 0,
+		// 銘柄を編集して既存一致が外れると ID の集合が変わる。引き直している間に
+		// 空の結果で判定すると、自動で外したカードが一瞬選択に戻ってしまう。
+		placeholderData: keepPreviousData,
+	});
+	// 日付が届いたとき・撮影日が変わったとき・カードが変わったときに既定を当て直す。
+	// 変化が無ければ同じ配列が返るので、cards を依存に入れてもループしない。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: cards は読まないが、新しい解析結果・既存一致の解除のたびに当て直すために依存へ入れる
+	useEffect(() => {
+		if (!encounterDays) return;
+		setCards((prev) =>
+			prev ? applyAlreadyRecordedDefaults(prev, encounterDays, seenOn) : prev,
+		);
+	}, [encounterDays, seenOn, cards]);
+	const today = todayCalendarDate();
+	const recordedLabelFor = (card: ImportCardState): string | undefined => {
+		const day = encounterDays
+			? alreadyRecordedForCard(card, encounterDays, seenOn)
+			: null;
+		return day ? alreadyRecordedLabel(day, today) : undefined;
+	};
+	const excludedAsRecorded = (cards ?? []).filter(
+		(c) => !c.selected && recordedLabelFor(c) !== undefined,
+	).length;
 
 	const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		const files = Array.from(e.target.files ?? []);
@@ -975,6 +1025,12 @@ export function PhotoRegisterWizard({
 									summary.matchedExisting > 0) &&
 									")"}
 							</p>
+							{excludedAsRecorded > 0 && (
+								<p className="mt-1">
+									うち{excludedAsRecorded}
+									件は、同じ日にすでに記録済みのため登録の対象から外しています(チェックを入れると登録できます)。
+								</p>
+							)}
 							{summary.truncated && (
 								<p className="mt-1 text-destructive">
 									銘柄が多すぎて、すべてを読み取れなかった可能性があります。写真を分けて解析し直すと残りを登録できます。
@@ -993,6 +1049,7 @@ export function PhotoRegisterWizard({
 							// File が無いため（手元プレビューは空）。web 画像は URL 参照なので
 							// 従来どおり出る。
 							photoPreviews={photoPreviews}
+							alreadyRecordedLabel={recordedLabelFor(card)}
 							onChange={(patch) => updateCard(card.localId, patch)}
 							onChangeValues={(patch: Partial<DrunkWineFieldsValue>) =>
 								setCards(

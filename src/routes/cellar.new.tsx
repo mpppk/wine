@@ -9,7 +9,12 @@ import { ArrowLeftIcon, ImagesIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { DrunkWineForm } from "#/components/cellar/DrunkWineForm";
-import { draftFromLabelJobEncounter } from "#/components/cellar/encounter-payload";
+import { ExistingWineMatchGate } from "#/components/cellar/ExistingWineMatchGate";
+import {
+	draftFromLabelJobEncounter,
+	EMPTY_ENCOUNTER_DRAFT,
+	type WineEncounterDraft,
+} from "#/components/cellar/encounter-payload";
 import { valuesFromSuggestions } from "#/components/cellar/import-candidates";
 import { PhotoRegisterWizard } from "#/components/cellar/PhotoRegisterWizard";
 import {
@@ -26,6 +31,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "#/components/ui/dialog";
+import { todayCalendarDate } from "#/lib/date/calendar-date";
 import { DEFAULT_WINE_STATUS } from "#/lib/drunk-wine/status";
 import { requireAuthBeforeLoad } from "#/lib/route-guard";
 import {
@@ -194,6 +200,28 @@ function CellarNewPage() {
 	// 写真ウィザードへ戻れるのは、解析が使える環境で切り替えてきたときだけ
 	const canGoBackToPhotos = wineListPlan.route !== null && manual !== null;
 
+	const manualForm = manual && (
+		<DrunkWineForm
+			initialValues={manual.values}
+			initialPhotoFiles={manual.files}
+			// 「見かけた記録」の入力欄を出す(#495)。写真ウィザードで場所・
+			// 撮影日を入力していれば、その内容が初期値に入っている。
+			places={places}
+			{...(manual.encounter ? { initialEncounter: manual.encounter } : {})}
+			{...(manual.references ? { initialReferences: manual.references } : {})}
+			// 保存できた時点で、このジョブが解析に使った写真を引き継ぐ(#474)。
+			{...(labelJob?.jobId ? { sourceLabelJobId: labelJob.jobId } : {})}
+			// その写真を保存前に見せる(#498)。読み取り専用——実体は R2 にあり、
+			// このワインのキーになるのは保存の後。
+			{...(labelJob?.photoUrls?.length
+				? { sourceLabelJobPhotoUrls: labelJob.photoUrls }
+				: {})}
+			onSaved={() => {
+				void navigate({ to: "/cellar" });
+			}}
+		/>
+	);
+
 	return (
 		<main className="mx-auto max-w-2xl px-4 py-10">
 			<div className="mb-6 flex items-center gap-2">
@@ -254,29 +282,24 @@ function CellarNewPage() {
 							? { onBack: () => setConfirmBackOpen(true) }
 							: {})}
 					/>
-					<DrunkWineForm
-						initialValues={manual.values}
-						initialPhotoFiles={manual.files}
-						// 「見かけた記録」の入力欄を出す(#495)。写真ウィザードで場所・
-						// 撮影日を入力していれば、その内容が初期値に入っている。
-						places={places}
-						{...(manual.encounter
-							? { initialEncounter: manual.encounter }
-							: {})}
-						{...(manual.references
-							? { initialReferences: manual.references }
-							: {})}
-						// 保存できた時点で、このジョブが解析に使った写真を引き継ぐ(#474)。
-						{...(labelJob?.jobId ? { sourceLabelJobId: labelJob.jobId } : {})}
-						// その写真を保存前に見せる(#498)。読み取り専用——実体は R2 にあり、
-						// このワインのキーになるのは保存の後。
-						{...(labelJob?.photoUrls?.length
-							? { sourceLabelJobPhotoUrls: labelJob.photoUrls }
-							: {})}
-						onSaved={() => {
-							void navigate({ to: "/cellar" });
-						}}
-					/>
+					{manual.reason === "label_job" &&
+					labelJob?.suggestions &&
+					manual.values ? (
+						// 解析結果が既存セラーの銘柄と一致したら、フォームの前に
+						// 「既存に記録を追加 / 記録済み」を出す(#706)。
+						<ExistingWineMatchGate
+							jobId={labelJob.jobId}
+							suggestions={labelJob.suggestions}
+							encounter={encounterForExistingMatch(
+								manual.encounter,
+								labelJob.createdAt,
+							)}
+						>
+							{manualForm}
+						</ExistingWineMatchGate>
+					) : (
+						manualForm
+					)}
 				</div>
 			)}
 
@@ -376,4 +399,20 @@ function ManualNotice({
 			)}
 		</div>
 	);
+}
+
+/**
+ * 解析ジョブの受け取りで「既存のワインに記録を追加」するときの体験記録(#706)。
+ * 投入時の場所・撮影日があればそれを使い、**撮影日が無ければジョブの投入日で埋める**
+ * ——「同じ日に記録済み」の判定には日付が要り、受け取りは投入から日をまたぎうるので
+ * 今日では代用しない。
+ */
+function encounterForExistingMatch(
+	draft: WineEncounterDraft | undefined,
+	jobCreatedAt: number,
+): WineEncounterDraft {
+	const base = draft ?? EMPTY_ENCOUNTER_DRAFT;
+	return base.occurredOn
+		? base
+		: { ...base, occurredOn: todayCalendarDate(new Date(jobCreatedAt)) };
 }

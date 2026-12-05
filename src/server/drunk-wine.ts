@@ -15,6 +15,7 @@ import {
 	createWineEncounterInput,
 	updateWineEncounterInput,
 } from "#/lib/place/schema";
+import * as alreadyRecordedService from "#/lib/services/already-recorded-service";
 import * as drunkWineService from "#/lib/services/drunk-wine-service";
 import { authMiddleware } from "./middleware";
 
@@ -154,3 +155,42 @@ export const markWineDrunk = createServerFn({ method: "POST" })
 		const { id, ...tasting } = data;
 		return drunkWineService.markWineDrunk(context.user.id, id, tasting);
 	});
+
+// ---- 「同じ日に記録済み」の材料(#706) --------------------------------------
+// どの写真を登録したか忘れて同じものをもう一度登録しようとしたとき、登録画面が
+// 既定で除外するための材料。判定は `#/lib/drunk-wine/already-recorded` が持つ。
+
+/** 一括登録のレビューに並ぶ既存一致の銘柄について、体験記録の日付を引く。 */
+export const listEncounterDaysForWines = createServerFn({ method: "GET" })
+	.middleware([authMiddleware])
+	.inputValidator(
+		z.object({
+			wineIds: z
+				.array(entryId)
+				.max(alreadyRecordedService.MAX_WINES_PER_ENCOUNTER_DAYS_QUERY),
+		}),
+	)
+	.handler(({ data, context }) =>
+		alreadyRecordedService.listEncounterDaysForWines(
+			context.user.id,
+			data.wineIds,
+		),
+	);
+
+/**
+ * 解析結果の自動入力候補を既存セラーと照合する(解析ジョブの受け取り経路)。
+ * 照合規則は一括抽出と同じ(`matchExistingEntries`)。
+ */
+export const findExistingWineMatch = createServerFn({ method: "GET" })
+	.middleware([authMiddleware])
+	.inputValidator(
+		z.object({
+			name: z.string().max(200),
+			producer: z.string().max(200).optional(),
+			vintage: z.number().int().min(1800).max(2100).optional(),
+			aopId: z.string().max(120).optional(),
+		}),
+	)
+	.handler(({ data, context }) =>
+		alreadyRecordedService.findExistingWineMatch(context.user.id, data),
+	);

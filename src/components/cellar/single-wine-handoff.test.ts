@@ -65,7 +65,7 @@ describe("singleWineCandidate", () => {
 		expect(singleWineCandidate([], summary({ detected: 0 }))).toBeNull();
 	});
 
-	it("既存セラーと一致していても候補にはする(切り替え後に戻れる)", () => {
+	it("既存セラーと一致したら候補にしない(単体フォームでは新規作成になり重複する #706)", () => {
 		const c = candidate({
 			existing: {
 				id: "e1",
@@ -74,7 +74,10 @@ describe("singleWineCandidate", () => {
 				status: "finished",
 			},
 		});
-		expect(singleWineCandidate([c], summary({ matchedExisting: 1 }))).toBe(c);
+		// 一括レビューに留まり「既存に目撃を追加」のカード1枚として扱う
+		expect(
+			singleWineCandidate([c], summary({ matchedExisting: 1 })),
+		).toBeNull();
 	});
 });
 
