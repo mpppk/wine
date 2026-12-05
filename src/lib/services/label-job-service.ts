@@ -83,6 +83,11 @@ export interface LabelJobPhotoInput {
 	 * 写真がバッチ・ワインへ引き継がれた時点で記録する。指紋の無い写真は null / 未指定。
 	 */
 	fingerprint?: PhotoFingerprint | null;
+	/**
+	 * 写真の日付 "YYYY-MM-DD"(#712)。EXIF の撮影日か、利用者が写真ごとに直した日付。
+	 * 受け取って開いた回に写真ごとの日付を復元するために持ち回る。無ければ null / 未指定。
+	 */
+	takenOn?: string | null;
 }
 
 export type SubmitLabelAnalysisJobResult =
@@ -138,6 +143,12 @@ export interface LabelAnalysisJobView {
 	 * プレビューとして出す。
 	 */
 	photoUrls?: string[];
+	/**
+	 * 解析に使った写真ごとの日付(#712)。`photoCount` と同じ長さで、日付の無い写真は
+	 * null。受け取って開いた回が、体験記録の日付を写真ごとに決めるのに使う。
+	 * 日付を送らなかった投入・旧コードが作ったジョブは未指定(= `sighting.seenOn` にそろう)。
+	 */
+	photoDates?: (string | null)[];
 }
 
 /**
@@ -300,6 +311,10 @@ export async function submitLabelAnalysisJob(
 			// 写真と同じ順(#707)。1枚も無ければ列ごと null(= 引き継ぎで何も記録しない)
 			photoFingerprints: photos.some((p) => p.fingerprint)
 				? photos.map((p) => p.fingerprint ?? null)
+				: null,
+			// 写真と同じ順(#712)。1枚も日付が無ければ列ごと null(= seenOn にそろう)
+			photoDates: photos.some((p) => p.takenOn)
+				? photos.map((p) => p.takenOn ?? null)
 				: null,
 		});
 		// **行を作ってから enqueue する**。逆にするとコンシューマが行の無いジョブIDを
@@ -1119,6 +1134,10 @@ function toJobView(job: LabelAnalysisJobRow): LabelAnalysisJobView {
 		route: job.route,
 		kind: job.kind,
 		...(Object.keys(sighting).length > 0 ? { sighting } : {}),
+		// 写真の枚数と合わない古い行は、どの写真の日付か分からないので載せない
+		...(job.photoDates && job.photoDates.length === job.photoCount
+			? { photoDates: job.photoDates }
+			: {}),
 		// 引き継ぎ済み・失敗した回は空配列なので載せない
 		...(job.photoKeys.length > 0
 			? { photoUrls: job.photoKeys.map(imagePathForKey) }

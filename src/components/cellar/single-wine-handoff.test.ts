@@ -210,3 +210,36 @@ describe("takePhotosForEntry", () => {
 		expect(taken.droppedPhotoCount).toBe(0);
 	});
 });
+
+describe("写真ごとの日付の引き継ぎ(#712)", () => {
+	it("写真を切り詰めたら日付も同じだけ切り詰める", () => {
+		const files = Array.from({ length: MAX_HANDOFF_PHOTOS + 1 }, (_, i) =>
+			photoFile(`p${i}.jpg`),
+		);
+		const dates = files.map((_, i) => `2026-12-0${i + 1}`);
+		const taken = takePhotosForEntry(files, dates);
+		expect(taken.photoDates).toEqual(dates.slice(0, MAX_HANDOFF_PHOTOS));
+	});
+
+	it("写真の実体が無い回(受け取ったジョブ)は日付をそのまま渡す", () => {
+		const taken = takePhotosForEntry([], ["2026-12-01", "2026-12-03"]);
+		expect(taken.photoDates).toEqual(["2026-12-01", "2026-12-03"]);
+	});
+
+	it("日付が1つも無ければ渡さない", () => {
+		expect(
+			takePhotosForEntry([photoFile("a.jpg")], [null]).photoDates,
+		).toBeUndefined();
+		expect(takePhotosForEntry([photoFile("a.jpg")]).photoDates).toBeUndefined();
+	});
+
+	it("単一ワインの引き継ぎにも写真ごとの日付を載せる", () => {
+		const handoff = buildSingleWineHandoff(
+			candidate(),
+			[photoFile("a.jpg"), photoFile("b.jpg")],
+			undefined,
+			["2026-12-01", "2026-12-03"],
+		);
+		expect(handoff.photoDates).toEqual(["2026-12-01", "2026-12-03"]);
+	});
+});

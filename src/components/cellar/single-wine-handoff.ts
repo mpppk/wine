@@ -66,6 +66,13 @@ export interface ManualFormStart {
 	 * 出会った記録なので、単体登録へ切り替えたからといって失う理由が無い。
 	 */
 	encounter?: WineEncounterDraft;
+	/**
+	 * 引き継いだ写真ごとの撮影日(#712)。`files` と同じ順(`files` を切り詰めたら
+	 * 同じだけ切り詰める)。写真の実体が無い回(受け取ったジョブ)は、解析に使った
+	 * 写真の日付がそのまま入る。記録フォームが「別の日の写真が混ざっている」と
+	 * 知らせるのに使う(体験記録の日付はウィザードで決めた `encounter` のまま)。
+	 */
+	photoDates?: (string | null)[];
 }
 
 /**
@@ -97,13 +104,27 @@ export function singleWineCandidate(
  * 一括解析は最大10枚を受け付けるが、銘柄1件に保存できるのは6枚まで。単一ワイン判定の
  * 引き継ぎと「手動で入力」の引き継ぎが同じ切り詰め方をするよう、ここに寄せる。
  */
-export function takePhotosForEntry(files: File[]): {
+export function takePhotosForEntry(
+	files: File[],
+	/** 写真ごとの撮影日(#712)。`files` と同じ順。写真が無ければ解析に使った写真の日付 */
+	photoDates?: readonly (string | null)[],
+): {
 	files: File[];
 	droppedPhotoCount: number;
+	photoDates?: (string | null)[];
 } {
 	return {
 		files: files.slice(0, MAX_HANDOFF_PHOTOS),
 		droppedPhotoCount: Math.max(0, files.length - MAX_HANDOFF_PHOTOS),
+		// 写真を切り詰めたら日付も同じだけ切り詰める(落とした写真の日付で注意を出さない)
+		...(photoDates?.some((d) => d)
+			? {
+					photoDates:
+						files.length > 0
+							? photoDates.slice(0, MAX_HANDOFF_PHOTOS)
+							: [...photoDates],
+				}
+			: {}),
 	};
 }
 
@@ -123,6 +144,8 @@ export function buildSingleWineHandoff(
 	files: File[],
 	/** ウィザードで入力した場所・撮影日。入力が無ければ未指定 */
 	encounter?: WineEncounterDraft,
+	/** 写真ごとの撮影日(#712)。`files` と同じ順 */
+	photoDates?: readonly (string | null)[],
 	// 解析を経た経路なので values は必ず入る(呼び出し側で undefined を考えずに済む)
 ): ManualFormStart & { values: DrunkWineFieldsValue } {
 	const hasReferences =
@@ -130,7 +153,7 @@ export function buildSingleWineHandoff(
 		(candidate.prices?.length ?? 0) > 0;
 	return {
 		values: valuesFromSuggestions(candidate.suggestions, DEFAULT_WINE_STATUS),
-		...takePhotosForEntry(files),
+		...takePhotosForEntry(files, photoDates),
 		reason: "single_wine",
 		...(encounter ? { encounter } : {}),
 		...(hasReferences

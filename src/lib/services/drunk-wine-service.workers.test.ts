@@ -2313,8 +2313,10 @@ describe("目撃記録の対応写真の一覧", () => {
 		const created = detail.createdEntries.find(
 			(e) => e.name === "複数枚に写ったワイン",
 		);
-		expect(created?.sighting?.photoUrls).toHaveLength(2);
-		expect(created?.sighting?.photoUrl).toBe(created?.sighting?.photoUrls[0]);
+		expect(created?.sightings[0]?.photoUrls).toHaveLength(2);
+		expect(created?.sightings[0]?.photoUrl).toBe(
+			created?.sightings[0]?.photoUrls[0],
+		);
 	});
 
 	it("写真なし銘柄へ対応写真をすべて複製する(参照ではなく複製)", async () => {

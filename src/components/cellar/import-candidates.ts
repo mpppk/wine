@@ -11,9 +11,11 @@ import type {
 	WineListCandidate,
 } from "#/lib/ai/wine-list-extraction";
 import {
+	alreadyRecordedLabel,
 	type EncounterDay,
 	type EncounterDaysByWine,
 	findSameDayEncounter,
+	formatShortCalendarDate,
 } from "#/lib/drunk-wine/already-recorded";
 import {
 	normalizePhotoBoxEntries,
@@ -23,6 +25,10 @@ import {
 	setPhotoBoxForIndex,
 } from "#/lib/drunk-wine/photo-box";
 import type { WineStatus } from "#/lib/drunk-wine/status";
+import {
+	encounterDatesForPhotos,
+	type PhotoDates,
+} from "#/lib/import-batch/photo-dates";
 import type { BulkRegisterFromScanInput } from "#/lib/import-batch/schema";
 
 // 一括登録のレビュー画面(/cellar/import の Step 2)の状態と送信ペイロードの変換。
@@ -452,17 +458,67 @@ export function patchImportCard(
 	};
 }
 
+/** カードの銘柄について、作る体験記録の日付と、そのうち記録済みのもの(#706 / #712)。 */
+export interface CardRecordedDays {
+	/** このカードで作る体験記録の日付(昇順)。写真ごとの日付から決まる */
+	dates: string[];
+	/** そのうち同じ日に記録済みの日付と、その既存の記録(`dates` の順) */
+	recorded: EncounterDay[];
+}
+
 /**
- * このカードの銘柄が、登録する日(`seenOn`)にもう記録済みか(#706)。既存一致の
- * ない(新規作成になる)カードは対象外。判定は `findSameDayEncounter` に寄せる。
+ * このカードの銘柄が、登録する日にもう記録済みか(#706)。既存一致のない(新規作成に
+ * なる)カード・記録済みの日付が1つも無いカードは null。
+ *
+ * 登録する日は1つとは限らない(#712): 銘柄が別の日の写真に写っていれば日付ごとに
+ * 記録を作るので、その日付それぞれで判定する。日付の決め方はサーバの分割と同じ
+ * `encounterDatesForPhotos`、同じ日の判定は `findSameDayEncounter` に寄せる。
  */
-export function alreadyRecordedForCard(
+export function recordedDaysForCard(
 	card: ImportCardState,
 	daysByWine: EncounterDaysByWine,
 	seenOn: string | null,
-): EncounterDay | null {
+	photoDates?: PhotoDates,
+): CardRecordedDays | null {
 	if (!card.existing) return null;
-	return findSameDayEncounter(daysByWine[card.existing.id], seenOn);
+	const days = daysByWine[card.existing.id];
+	const dates = encounterDatesForPhotos(
+		registrationPhotoIndexes(card),
+		photoDates,
+		seenOn,
+	);
+	const recorded = dates.flatMap((date) => {
+		const day = findSameDayEncounter(days, date);
+		return day ? [day] : [];
+	});
+	return recorded.length > 0 ? { dates, recorded } : null;
+}
+
+/** 作る記録の日付がすべて記録済みか(= カードごと外す対象)。 */
+export function isFullyRecorded(recorded: CardRecordedDays | null): boolean {
+	return (
+		recorded !== null && recorded.recorded.length === recorded.dates.length
+	);
+}
+
+/**
+ * 「12/3(◯◯店)に記録済み」の文言(#706)。一部の日付だけ記録済みなら、残りの日付の
+ * 記録だけを足すことも添える(#712)。`today` はテスト用の差し替え口。
+ */
+export function recordedDaysLabel(
+	recorded: CardRecordedDays,
+	today: string,
+): string {
+	const label = recorded.recorded
+		.map((day) => alreadyRecordedLabel(day, today))
+		.join("・");
+	if (isFullyRecorded(recorded)) return label;
+	const recordedDates = new Set(recorded.recorded.map((d) => d.occurredOn));
+	const rest = recorded.dates
+		.filter((date) => !recordedDates.has(date))
+		.map((date) => formatShortCalendarDate(date, today))
+		.join("・");
+	return `${label}。${rest}の記録だけ追加します`;
 }
 
 /**
@@ -480,10 +536,15 @@ export function applyAlreadyRecordedDefaults(
 	cards: ImportCardState[],
 	daysByWine: EncounterDaysByWine,
 	seenOn: string | null,
+	photoDates?: PhotoDates,
 ): ImportCardState[] {
 	let changed = false;
 	const next = cards.map((card) => {
-		const recorded = alreadyRecordedForCard(card, daysByWine, seenOn) !== null;
+		// カードごと外すのは**作る記録の日付がすべて記録済み**のときだけ(#712)。
+		// 一部だけなら選択は残し、記録済みの日付の記録だけを作らない(skipDates)。
+		const recorded = isFullyRecorded(
+			recordedDaysForCard(card, daysByWine, seenOn, photoDates),
+		);
 		// 印は3値: undefined = 誰も触っていない / true = 自動で外した /
 		// false = 利用者が選択を触った(以後は利用者の判断を優先して触らない)。
 		if (recorded && card.selected && card.autoDeselected === undefined) {
@@ -567,6 +628,36 @@ export interface ImportBatchMeta {
 	seenOn?: string;
 	/** 後段でアップロードする写真の枚数 */
 	photoCount: number;
+	/**
+	 * 写真ごとの日付(#712)。`photoCount` と同じ長さで、日付の無い写真は null。
+	 * 体験記録の日付をその銘柄が写っていた写真の日付で決めるのに使う。
+	 */
+	photoDates?: PhotoDates;
+	/**
+	 * 既存の銘柄の体験記録の日付(#706)。一部の日付だけ記録済みのカードは、
+	 * その日付の記録を作らない(`skipDates`)。未指定なら除かない。
+	 */
+	encounterDays?: EncounterDaysByWine;
+}
+
+/**
+ * カードで作らない記録の日付(#706 / #712)。**一部の日付だけ**記録済みなら、その
+ * 日付を除く。すべて記録済みのカードは既定で選択から外れているので、それでも
+ * 選ばれているなら利用者が登録すると決めたもの——除かずに全部作る。
+ */
+function skipDatesForCard(
+	card: ImportCardState,
+	meta: ImportBatchMeta,
+): string[] {
+	if (!meta.encounterDays) return [];
+	const recorded = recordedDaysForCard(
+		card,
+		meta.encounterDays,
+		meta.seenOn ?? null,
+		meta.photoDates,
+	);
+	if (!recorded || isFullyRecorded(recorded)) return [];
+	return recorded.recorded.map((day) => day.occurredOn);
 }
 
 /**
@@ -579,6 +670,8 @@ export interface ImportBatchMeta {
  * 同じ銘柄が複数の写真に写っていても「その店で1回出会った」であって複数回の
  * 体験ではないため、写真ごとに体験記録を作ると encounterCount(何回出会ったか)が
  * 写真の枚数に引きずられて意味を失う——記録は1件のまま、参照する写真だけを複数にする。
+ * ただし**写真の日付が違えば**サーバが日付ごとに記録を分ける(#712。実際に別の日に
+ * 出会っている)。そのための写真ごとの日付(`meta.photoDates`)もここで載せる。
  */
 export function buildBulkRegisterInput(
 	cards: ImportCardState[],
@@ -622,7 +715,12 @@ export function buildBulkRegisterInput(
 			if (card.existing) {
 				// 既存エントリには web 写真を送らない(#473)。そのエントリの写真は
 				// ユーザのもので、目撃記録を足すだけの操作が差し替えてよいものではない。
-				return { existingId: card.existing.id, ...base };
+				const skipDates = skipDatesForCard(card, meta);
+				return {
+					existingId: card.existing.id,
+					...base,
+					...(skipDates.length > 0 ? { skipDates } : {}),
+				};
 			}
 			// 銘柄の入力値はフォームの送信規約の SSOT を通す。
 			const wine = buildCreateInput(toFormState(card.values));
@@ -648,6 +746,13 @@ export function buildBulkRegisterInput(
 			: {}),
 		...(meta.seenOn ? { seenOn: meta.seenOn } : {}),
 		photoCount: meta.photoCount,
+		// 長さの合わない配列はどの写真の日付か分からないので送らない(サーバも弾く)。
+		// 1枚も日付が無ければ送らない(= 全銘柄が seenOn。従来どおり)
+		...(meta.photoDates &&
+		meta.photoDates.length === meta.photoCount &&
+		meta.photoDates.some((d) => d)
+			? { photoDates: [...meta.photoDates] }
+			: {}),
 		items,
 	};
 }

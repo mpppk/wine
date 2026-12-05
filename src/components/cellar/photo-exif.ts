@@ -268,20 +268,24 @@ export async function readPhotoExif(file: Blob): Promise<PhotoExif> {
 }
 
 /**
- * 複数ファイルのうち最初に見つかった撮影日を返す。EXIFのない写真は飛ばす。
- * 失敗時・全滅時は null(呼び出し側は従来通りの既定値のままにする)。
+ * 1ファイルの撮影日 "YYYY-MM-DD"。EXIFのない写真・失敗時は null(throwしない)。
  *
- * JPEG以外(PNG/WebP/GIF)はEXIFを持たないので読まずに飛ばす。`type` が空の
+ * JPEG以外(PNG/WebP/GIF)はEXIFを持たないので読まずに null。`type` が空の
  * File(Androidの一部経路)だけは中身を見ないと分からないので読む。
  */
-export async function firstTakenOn(
+async function photoTakenOn(file: Blob): Promise<string | null> {
+	const type = (file as File).type ?? "";
+	if (type !== "" && type !== "image/jpeg") return null;
+	return (await readPhotoExif(file)).takenOn;
+}
+
+/**
+ * 複数ファイルの撮影日を、ファイルと同じ順・同じ長さで返す(#712)。写真ごとに
+ * 日付を持たせる(一括登録の体験記録を写っていた写真の日付で決める)ために使う。
+ * 日付欄への自動入力(#590)は、ここから一番新しい日付(`latestDate`)を選ぶ。
+ */
+export function photoTakenOnDates(
 	files: readonly Blob[],
-): Promise<string | null> {
-	for (const file of files) {
-		const type = (file as File).type ?? "";
-		if (type !== "" && type !== "image/jpeg") continue;
-		const exif = await readPhotoExif(file);
-		if (exif.takenOn) return exif.takenOn;
-	}
-	return null;
+): Promise<(string | null)[]> {
+	return Promise.all(files.map((file) => photoTakenOn(file)));
 }
