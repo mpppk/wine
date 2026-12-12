@@ -13,7 +13,12 @@
 // (vitest の unit プロジェクト = jsdom でも import できる)。
 
 /** MCP向けの権限スコープ。better-auth の mcp プラグイン(`oidcConfig.scopes`)に登録する。 */
-const MCP_WINE_SCOPES = ["wine:read", "wine:write", "wine:ai"] as const;
+const MCP_WINE_SCOPES = [
+	"wine:read",
+	"wine:write",
+	"wine:ai",
+	"wine:register",
+] as const;
 
 export type McpWineScope = (typeof MCP_WINE_SCOPES)[number];
 
@@ -29,6 +34,8 @@ export const MCP_WINE_SCOPE_LIST: readonly McpWineScope[] = MCP_WINE_SCOPES;
  *   - `wine:read` … 読み取り(プロフィール・産地データ・マイセラーの閲覧)
  *   - `wine:write` … マイセラーへの記録の追加・更新
  *   - `wine:ai` … AIへの質問(クレジット消費あり)
+ *   - `wine:register` … 飲んだワインの新規登録のみ（既存記録の変更は不可）
+ * - `narrowGrant`: 広い互換スコープを要求せず、特定の操作だけを許可する。
  * - `capabilityJa`: 同意画面に出す「できること」1行。同じ文言のツールは
  *   まとめて1行になる(`MCP_TOOL_CAPABILITIES`)。
  *
@@ -75,6 +82,11 @@ const MCP_TOOL_REGISTRY = [
 	{
 		name: "register_drunk_wine",
 		scope: "wine:write",
+		narrowGrant: {
+			scope: "wine:register",
+			capabilityJa:
+				"マイセラーへの飲んだワインの新規登録（既存の記録は変更しません）",
+		},
 		capabilityJa:
 			"マイセラーへの記録の追加・更新（飲んだワイン・テイスティング）",
 	},
@@ -138,29 +150,38 @@ export function isMcpWineScope(scope: string): scope is McpWineScope {
 export function grantedMcpToolNames(
 	scopes: readonly string[] | undefined,
 ): readonly McpToolName[] {
-	if (
-		!scopes ||
-		!scopes.some((s) => isMcpWineScope(s) || s.startsWith("wine:"))
-	) {
-		return MCP_TOOL_NAMES;
-	}
-	const granted = new Set(scopes.filter(isMcpWineScope));
-	return MCP_TOOL_REGISTRY.filter((t) => granted.has(t.scope)).map(
-		(t) => t.name,
-	);
+	const granted = explicitWineGrants(scopes);
+	if (!granted) return MCP_TOOL_NAMES;
+	return MCP_TOOL_REGISTRY.filter((tool) => {
+		return (
+			granted.has(tool.scope) ||
+			("narrowGrant" in tool && granted.has(tool.narrowGrant.scope))
+		);
+	}).map((tool) => tool.name);
 }
 
-/**
- * 要求/付与スコープに対応する「できること」の一覧(同意画面用)。
- * wine スコープを含まない要求には全件を返す(従来の表示と同じ)。
- */
+function explicitWineGrants(
+	scopes: readonly string[] | undefined,
+): ReadonlySet<string> | undefined {
+	if (!scopes?.some((scope) => scope.startsWith("wine:"))) return undefined;
+	return new Set(scopes);
+}
+
+/** 要求/付与スコープに対応する「できること」の一覧(同意画面用)。 */
 export function capabilitiesForScopes(
 	scopes: readonly string[] | undefined,
 ): readonly string[] {
-	const names = new Set(grantedMcpToolNames(scopes));
-	return MCP_TOOL_CAPABILITIES.filter((capability) =>
-		MCP_TOOL_REGISTRY.some(
-			(t) => t.capabilityJa === capability && names.has(t.name),
+	const granted = explicitWineGrants(scopes);
+	if (!granted) return MCP_TOOL_CAPABILITIES;
+	return [
+		...new Set(
+			MCP_TOOL_REGISTRY.flatMap((tool): string[] => {
+				if (granted.has(tool.scope)) return [tool.capabilityJa];
+				if ("narrowGrant" in tool && granted.has(tool.narrowGrant.scope)) {
+					return [tool.narrowGrant.capabilityJa];
+				}
+				return [];
+			}),
 		),
-	);
+	];
 }

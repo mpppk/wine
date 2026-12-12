@@ -99,6 +99,18 @@ describe("grantedMcpToolNames", () => {
 		);
 	});
 
+	it("wine:register は追加だけを許可し、他のスコープと合成できる", () => {
+		expect(isMcpWineScope("wine:register")).toBe(true);
+		expect(grantedMcpToolNames(["openid", "wine:register"])).toEqual([
+			"register_drunk_wine",
+		]);
+		expect(grantedMcpToolNames(["wine:read", "wine:register"])).toEqual([
+			...grantedMcpToolNames(["wine:read"]).slice(0, -1),
+			"register_drunk_wine",
+			"list_drunk_wines",
+		]);
+	});
+
 	it("未知の wine: スコープは絞り込み側に倒す(fail-closed)", () => {
 		// better-auth の認可時に未知スコープは invalid_scope で発行自体されないが、
 		// 念のため未知の wine スコープだけでは何も許可しない。
@@ -118,6 +130,15 @@ describe("capabilitiesForScopes", () => {
 		expect(all).toContain("閲覧");
 		expect(all).not.toContain("追加・更新");
 		expect(all).not.toContain("AIクレジット");
+	});
+
+	it("登録専用スコープの同意表示は既存記録の更新を許可しない", () => {
+		expect(capabilitiesForScopes(["wine:register"])).toEqual([
+			"マイセラーへの飲んだワインの新規登録（既存の記録は変更しません）",
+		]);
+		expect(capabilitiesForScopes(["wine:write", "wine:register"])).toEqual(
+			capabilitiesForScopes(["wine:write"]),
+		);
 	});
 
 	it("wine:ai だけの要求にはAI課金の行だけを出す", () => {
