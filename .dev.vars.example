@@ -12,6 +12,10 @@ BETTER_AUTH_URL=http://localhost:3000
 # 任意のランダム文字列でよい(例: `bunx --bun @better-auth/cli secret` で生成)。
 BETTER_AUTH_SECRET=
 
+# Password reset emails (optional). Set both and use a verified Resend sender.
+RESEND_API_KEY=
+PASSWORD_RESET_FROM=
+
 # アフィリエイトID(任意)。未設定なら購入リンクは素の検索URLになる。
 # RAKUTEN_AFFILIATE_ID=0a1b2c3d.e4f5a6b7.0a1b2c3d.e4f5a6b8
 # MOSHIMO_AMAZON_A_ID=1234567
