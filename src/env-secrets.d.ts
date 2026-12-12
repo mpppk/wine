@@ -22,6 +22,9 @@ declare namespace Cloudflare {
 		// `NODE_ENV === "production"` が条件で workerd では発火しないため、
 		// `src/lib/auth.ts` が起動時に自前で検査して logError する(#389)。
 		BETTER_AUTH_SECRET?: string;
+		// パスワード再設定メール。両方未設定なら機能を無効にする。
+		RESEND_API_KEY?: string;
+		PASSWORD_RESET_FROM?: string;
 		STRIPE_SECRET_KEY?: string;
 		STRIPE_WEBHOOK_SECRET?: string;
 		// 既存プレミアム会員の期間延長キャンペーンコード。"CODE=days" をカンマ区切り。
