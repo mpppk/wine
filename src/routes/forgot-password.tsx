@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
 import {
 	Card,
@@ -21,6 +21,8 @@ export const Route = createFileRoute("/forgot-password")({
 
 function ForgotPasswordPage() {
 	const available = Route.useLoaderData();
+	const [ready, setReady] = useState(false);
+	useEffect(() => setReady(true), []);
 	const [state, setState] = useState<"idle" | "pending" | "sent" | "error">(
 		"idle",
 	);
@@ -54,7 +56,11 @@ function ForgotPasswordPage() {
 							登録済みのメールアドレスであれば、再設定リンクが届きます。見つからない場合は迷惑メールフォルダもご確認ください。
 						</p>
 					) : (
-						<form className="flex flex-col gap-4" onSubmit={submit}>
+						<form
+							className="flex flex-col gap-4"
+							method="post"
+							onSubmit={submit}
+						>
 							<div className="flex flex-col gap-1.5">
 								<Label htmlFor="reset-email">メールアドレス</Label>
 								<Input
@@ -70,7 +76,7 @@ function ForgotPasswordPage() {
 									送信を受け付けられませんでした。時間をおいてもう一度お試しください。
 								</p>
 							)}
-							<Button disabled={state === "pending"} type="submit">
+							<Button disabled={!ready || state === "pending"} type="submit">
 								{state === "pending" ? "送信中…" : "再設定リンクを送る"}
 							</Button>
 						</form>
