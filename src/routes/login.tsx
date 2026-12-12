@@ -16,7 +16,7 @@ import {
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
-import { getRouteSession } from "#/server/auth";
+import { getPasswordResetAvailability, getRouteSession } from "#/server/auth";
 
 export const Route = createFileRoute("/login")({
 	beforeLoad: async () => {
@@ -25,11 +25,13 @@ export const Route = createFileRoute("/login")({
 			throw redirect({ to: "/" });
 		}
 	},
+	loader: () => getPasswordResetAvailability(),
 	component: LoginPage,
 });
 
 function LoginPage() {
 	const router = useRouter();
+	const canReset = Route.useLoaderData();
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState("");
@@ -68,7 +70,17 @@ function LoginPage() {
 							/>
 						</div>
 						<div className="flex flex-col gap-1.5">
-							<Label htmlFor="password">Password</Label>
+							<div className="flex items-center justify-between gap-2">
+								<Label htmlFor="password">Password</Label>
+								{canReset && (
+									<Link
+										to="/forgot-password"
+										className="text-sm text-primary hover:underline"
+									>
+										パスワードを忘れた方
+									</Link>
+								)}
+							</div>
 							<Input
 								id="password"
 								type="password"
