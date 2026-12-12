@@ -62,7 +62,12 @@ function ResetPasswordPage() {
 		setError("");
 		setPending(true);
 		try {
-			const result = await authClient.resetPassword({ newPassword, token });
+			// The recovery token is the credential. An existing browser session
+			// is not needed and must not affect the reset's origin checks.
+			const result = await authClient.resetPassword(
+				{ newPassword, token },
+				{ credentials: "omit" },
+			);
 			if (result.error) {
 				if (result.error.code === "INVALID_TOKEN") setToken(null);
 				else
@@ -138,12 +143,19 @@ function ResetPasswordPage() {
 					)}
 				</CardContent>
 				<CardFooter className="gap-4">
-					<Link to="/login" className="text-primary hover:underline">
+					{/* Reload the document so the recovery page's no-referrer policy
+					    does not carry over to the login form's CSRF checks. */}
+					<Link
+						to="/login"
+						reloadDocument
+						className="text-primary hover:underline"
+					>
 						ログインに戻る
 					</Link>
 					{!success && !token && (
 						<Link
 							to="/forgot-password"
+							reloadDocument
 							className="text-primary hover:underline"
 						>
 							リンクを再発行
