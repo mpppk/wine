@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { stripe } from "@better-auth/stripe";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -26,6 +26,15 @@ import { PREMIUM_PLAN_NAME, PREMIUM_TRIAL_DAYS } from "#/lib/billing/plans";
 import { stripeClient } from "#/lib/billing/stripe-client";
 import { logError, logInfo, logWarn } from "#/lib/logger";
 import { MCP_WINE_SCOPE_LIST } from "#/lib/mcp/tool-registry";
+import {
+	PASSWORD_MAX_LENGTH,
+	PASSWORD_MIN_LENGTH,
+	PASSWORD_RESET_SECONDS,
+} from "#/lib/password-reset";
+import {
+	passwordResetMailConfig,
+	sendPasswordResetMail,
+} from "#/lib/services/password-reset-mail";
 import {
 	cleanupAfterUserDelete,
 	cleanupBeforeUserDelete,
@@ -56,6 +65,9 @@ if (secretProblem) {
 		problem: secretProblem,
 	});
 }
+
+const resetMail = passwordResetMailConfig(env);
+export const isPasswordResetAvailable = resetMail !== undefined;
 
 export const auth = betterAuth({
 	// **バインディングから明示的に渡す**。省略すると better-auth は `process.env` 経由で
@@ -95,6 +107,17 @@ export const auth = betterAuth({
 	],
 	emailAndPassword: {
 		enabled: true,
+		minPasswordLength: PASSWORD_MIN_LENGTH,
+		maxPasswordLength: PASSWORD_MAX_LENGTH,
+		resetPasswordTokenExpiresIn: PASSWORD_RESET_SECONDS,
+		revokeSessionsOnPasswordReset: true,
+		...(resetMail && {
+			sendResetPassword: async ({ user, token }) => {
+				const delivery = sendPasswordResetMail(resetMail, user.email, token);
+				// Do not expose the transport delay for existing addresses.
+				waitUntil(delivery);
+			},
+		}),
 	},
 	// レートリミット。better-auth の既定ストレージはインメモリで、多数の isolate に
 	// 分散しメモリを共有しない Cloudflare Workers 上ではほぼ効かない(Issue #31)。
@@ -105,6 +128,10 @@ export const auth = betterAuth({
 	rateLimit: {
 		enabled: true,
 		storage: "database",
+		customRules: {
+			"/request-password-reset": { window: 10 * 60, max: 5 },
+			"/reset-password": { window: 10 * 60, max: 10 },
+		},
 	},
 	// レートリミットのキーとなるクライアントIPの解決元(Issue #197)。better-auth の既定は
 	// X-Forwarded-For だが、trustedProxies 無しでは「値が単一IPのとき」しか信用しない仕様で、

@@ -119,6 +119,9 @@ export default defineConfig({
 								TEST_MIGRATIONS: migrations,
 								// ハンドラが絶対URL(geojson_url/map_url等)を組むのに使う
 								BETTER_AUTH_URL: "http://localhost:3000",
+								// 再設定メールのテストは fetch を差し替える。実サービスへは送らない。
+								RESEND_API_KEY: "test-only",
+								PASSWORD_RESET_FROM: "reset@example.test",
 								// tools.ts の buildAffiliateConfig が参照(未設定なら素の検索URL)
 								RAKUTEN_AFFILIATE_ID: "",
 								MOSHIMO_AMAZON_A_ID: "",

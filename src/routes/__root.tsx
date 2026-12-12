@@ -125,8 +125,10 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 	// 見た目の問題だけでなく、これらのウィジェットはセッション・課金ステータスを
 	// クライアントから取りに行くため、不透明オリジンの埋め込み先では必ず CORS で
 	// 失敗して無駄なリトライを繰り返す(埋め込みビューは認証情報を使わない)。
-	const isEmbed = useRouterState({
-		select: (s) => isEmbedPath(s.location.pathname),
+	const isIsolatedPage = useRouterState({
+		select: ({ location }) =>
+			isEmbedPath(location.pathname) ||
+			location.pathname.replace(/\/$/, "") === "/reset-password",
 	});
 
 	// head meta が参照する解決済みテーマ。SSR 時は localStorage を読めないため
@@ -185,7 +187,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 				<HeadContent />
 			</head>
 			<body className="font-sans antialiased [overflow-wrap:anywhere]">
-				{isEmbed ? (
+				{isIsolatedPage ? (
 					children
 				) : (
 					<CommandPaletteProvider>
