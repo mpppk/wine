@@ -112,6 +112,10 @@ describe("buildMcpServer のスコープ絞り込み", () => {
 		);
 	});
 
+	it("wine:register で公開されるのは新規登録ツールのみ", async () => {
+		expect(await toolNames(["wine:register"])).toEqual(["register_drunk_wine"]);
+	});
+
 	it("絞り込まれたツールは呼べない", async () => {
 		const client = await connectClient(["wine:read"]);
 		// tools/list に無い = callTool の相手にならない
