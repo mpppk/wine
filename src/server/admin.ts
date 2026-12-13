@@ -30,7 +30,7 @@ import { adminMiddleware, impersonationMiddleware } from "./middleware";
 /** ユーザ一覧を検索・ページングして返す。管理者限定。 */
 export const adminListUsers = createServerFn({ method: "GET" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			q: z.string().trim().max(200).optional(),
 			page: z.number().int().min(1).max(10_000).default(1),
@@ -41,7 +41,7 @@ export const adminListUsers = createServerFn({ method: "GET" })
 /** ユーザ詳細(基本情報・サブスク・クレジット・クーポン履歴)を返す。管理者限定。 */
 export const adminGetUserDetail = createServerFn({ method: "GET" })
 	.middleware([adminMiddleware])
-	.inputValidator(z.object({ userId: z.string().min(1).max(100) }))
+	.validator(z.object({ userId: z.string().min(1).max(100) }))
 	.handler(({ data }) => adminService.getUserDetail(data.userId));
 
 /**
@@ -50,7 +50,7 @@ export const adminGetUserDetail = createServerFn({ method: "GET" })
  */
 export const adminGrantCredits = createServerFn({ method: "POST" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			userId: z.string().min(1).max(100),
 			amount: z
@@ -79,7 +79,7 @@ export const adminGrantCredits = createServerFn({ method: "POST" })
  */
 export const adminExtendPremium = createServerFn({ method: "POST" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			userId: z.string().min(1).max(100),
 			days: z
@@ -107,7 +107,7 @@ export const adminExtendPremium = createServerFn({ method: "POST" })
 /** 全セッションを強制ログアウトする(#115)。理由必須。管理者限定。 */
 export const adminRevokeSessions = createServerFn({ method: "POST" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			userId: z.string().min(1).max(100),
 			reason: z.string().trim().min(1).max(ADMIN_GRANT_REASON_MAX),
@@ -125,7 +125,7 @@ export const adminRevokeSessions = createServerFn({ method: "POST" })
 /** ユーザを BAN(利用停止)する(#115)。理由必須、期限は任意(未指定は無期限)。管理者限定。 */
 export const adminBanUser = createServerFn({ method: "POST" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			userId: z.string().min(1).max(100),
 			reason: z.string().trim().min(1).max(ADMIN_GRANT_REASON_MAX),
@@ -150,7 +150,7 @@ export const adminBanUser = createServerFn({ method: "POST" })
 /** ユーザの BAN を解除する(#115)。理由必須。管理者限定。 */
 export const adminUnbanUser = createServerFn({ method: "POST" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			userId: z.string().min(1).max(100),
 			reason: z.string().trim().min(1).max(ADMIN_GRANT_REASON_MAX),
@@ -168,7 +168,7 @@ export const adminUnbanUser = createServerFn({ method: "POST" })
 /** ユーザの MCP(OAuth)連携をすべて失効する(#115)。理由必須。管理者限定。 */
 export const adminRevokeMcp = createServerFn({ method: "POST" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			userId: z.string().min(1).max(100),
 			reason: z.string().trim().min(1).max(ADMIN_GRANT_REASON_MAX),
@@ -191,7 +191,7 @@ export const adminRevokeMcp = createServerFn({ method: "POST" })
  */
 export const adminImpersonateUser = createServerFn({ method: "POST" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			userId: z.string().min(1).max(100),
 			reason: z.string().trim().min(1).max(ADMIN_GRANT_REASON_MAX),
@@ -234,7 +234,7 @@ const dateRange = z.object({
 /** 一括補填の対象(指定期間内に consume があるユーザ)数をプレビューする。管理者限定。 */
 export const adminBulkGrantPreview = createServerFn({ method: "GET" })
 	.middleware([adminMiddleware])
-	.inputValidator(dateRange)
+	.validator(dateRange)
 	.handler(async ({ data }) => {
 		const res = await adminService.findConsumersInRange(
 			new Date(data.fromMs),
@@ -255,7 +255,7 @@ export const adminBulkGrantPreview = createServerFn({ method: "GET" })
  */
 export const adminBulkGrantCredits = createServerFn({ method: "POST" })
 	.middleware([adminMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			incidentId: z
 				.string()

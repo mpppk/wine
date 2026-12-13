@@ -13,7 +13,7 @@ const clientSummaryInput = z.object({ clientId: z.string().min(1).max(255) });
 
 export const getOAuthClientSummary = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.inputValidator(clientSummaryInput)
+	.validator(clientSummaryInput)
 	.handler(({ data }) =>
 		oauthClientService.getOAuthClientSummary(data.clientId),
 	);

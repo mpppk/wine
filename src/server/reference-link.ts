@@ -13,28 +13,28 @@ import { authMiddleware } from "./middleware";
 
 export const listReferenceLinks = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.inputValidator(listReferenceLinksInput)
+	.validator(listReferenceLinksInput)
 	.handler(({ data, context }) =>
 		referenceLinkService.listReferenceLinks(context.user.id, data.aopId),
 	);
 
 export const createReferenceLink = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(createReferenceLinkInput)
+	.validator(createReferenceLinkInput)
 	.handler(({ data, context }) =>
 		referenceLinkService.createReferenceLink(context.user.id, data),
 	);
 
 export const updateReferenceLink = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(updateReferenceLinkInput)
+	.validator(updateReferenceLinkInput)
 	.handler(({ data, context }) =>
 		referenceLinkService.updateReferenceLink(context.user.id, data),
 	);
 
 export const deleteReferenceLink = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(deleteReferenceLinkInput)
+	.validator(deleteReferenceLinkInput)
 	.handler(({ data, context }) =>
 		referenceLinkService.deleteReferenceLink(context.user.id, data.id),
 	);

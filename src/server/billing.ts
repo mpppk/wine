@@ -36,7 +36,7 @@ export const getBillingStatus = createServerFn({ method: "GET" })
 // 既存プレミアム会員がキャンペーンコードで期間を延長するRPC。認証必須。
 export const redeemExtensionCode = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(z.object({ code: z.string().trim().min(1).max(64) }))
+	.validator(z.object({ code: z.string().trim().min(1).max(64) }))
 	.handler(({ data, context }) =>
 		billingService.redeemExtensionCode(context.user.id, data.code),
 	);

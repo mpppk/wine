@@ -26,7 +26,7 @@ const chatSendIdSchema = z.string().min(1).max(CHAT_SEND_ID_MAX_CHARS);
 /** 会話の一覧(更新日時降順・ページング)。 */
 export const listAiConversations = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			regionId: z.string().min(1).optional(),
 			limit: z.number().int().min(1).max(50).optional(),
@@ -41,7 +41,7 @@ export const listAiConversations = createServerFn({ method: "GET" })
 /** 会話1件の取得(メッセージは最新ページのみ・試行の状態付き)。 */
 export const getAiConversation = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			conversationId: z.string().min(1).max(80),
 			messageLimit: z.number().int().min(1).max(50).optional(),
@@ -60,7 +60,7 @@ export const getAiConversation = createServerFn({ method: "GET" })
 /** 新規質問の送信。新規会話は最初の送信で作成する(開いただけでは作らない)。 */
 export const sendAiChat = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			conversationId: z.string().min(1).max(80).nullable().optional(),
 			regionId: z.string().min(1),
@@ -78,7 +78,7 @@ export const sendAiChat = createServerFn({ method: "POST" })
 /** 失敗した質問への明示的な再試行(新しい試行ID・課金requestIdを使う)。 */
 export const retryAiChat = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			conversationId: z.string().min(1).max(80),
 			runId: z.string().min(1).max(80),
@@ -94,7 +94,7 @@ export const retryAiChat = createServerFn({ method: "POST" })
 /** 会話単位の削除(課金台帳や残高は変更しない)。生成中は競合エラーになる。 */
 export const deleteAiConversation = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(z.object({ conversationId: z.string().min(1).max(80) }))
+	.validator(z.object({ conversationId: z.string().min(1).max(80) }))
 	.handler(({ data, context }) =>
 		conversationService.deleteAiConversation(
 			context.user.id,
@@ -148,7 +148,7 @@ export const getLabelAnalysisPlan = createServerFn({ method: "GET" })
  */
 export const getLabelAnalysisJobById = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.inputValidator(z.object({ jobId: z.string().min(1).max(80) }))
+	.validator(z.object({ jobId: z.string().min(1).max(80) }))
 	.handler(async ({ data, context }) =>
 		labelJobService.getLabelAnalysisJob(context.user.id, data.jobId),
 	);
@@ -162,7 +162,7 @@ export const getLabelAnalysisJobById = createServerFn({ method: "GET" })
  */
 export const consumeLabelAnalysisJob = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(z.object({ jobId: z.string().min(1).max(80) }))
+	.validator(z.object({ jobId: z.string().min(1).max(80) }))
 	.handler(async ({ data, context }) =>
 		labelJobService.consumeLabelAnalysisJob(context.user.id, data.jobId),
 	);
@@ -179,7 +179,7 @@ export const consumeLabelAnalysisJob = createServerFn({ method: "POST" })
  */
 export const attachLabelAnalysisJobEntry = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			jobId: z.string().min(1).max(80),
 			entryId: z.string().min(1).max(80),
@@ -212,7 +212,7 @@ export const attachLabelAnalysisJobEntry = createServerFn({ method: "POST" })
  */
 export const adoptLabelJobPhotosToBatch = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			jobId: z.string().min(1).max(80),
 			batchId: z.string().min(1).max(80),
@@ -245,7 +245,7 @@ export const getPushStatus = createServerFn({ method: "GET" })
 /** 購読を登録する(同じ endpoint は上書き)。 */
 export const savePushSubscription = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(pushSubscriptionInputSchema)
+	.validator(pushSubscriptionInputSchema)
 	.handler(async ({ data, context }) => {
 		await pushService.savePushSubscription(context.user.id, data);
 		return { ok: true } as const;
@@ -254,7 +254,7 @@ export const savePushSubscription = createServerFn({ method: "POST" })
 /** 購読を解除する(本人のもののみ)。存在しない endpoint も成功扱い(冪等)。 */
 export const deletePushSubscription = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(z.object({ endpoint: z.string().min(1).max(2000) }))
+	.validator(z.object({ endpoint: z.string().min(1).max(2000) }))
 	.handler(async ({ data, context }) => {
 		await pushService.deletePushSubscription(context.user.id, data.endpoint);
 		return { ok: true } as const;
