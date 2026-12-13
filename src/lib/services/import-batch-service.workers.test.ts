@@ -228,6 +228,316 @@ describe("bulkRegisterFromScan", () => {
 	});
 });
 
+describe("写真ごとの日付で体験記録を決める(#712)", () => {
+	/** そのエントリに付いた体験記録の行(日付の昇順)。写真番号まで見るので DB から直接引く */
+	const encounterRows = async (drunkWineId: string) =>
+		(
+			await db
+				.select()
+				.from(wineEncounter)
+				.where(eq(wineEncounter.drunkWineId, drunkWineId))
+		).sort((a, b) => (a.occurredOn ?? "").localeCompare(b.occurredOn ?? ""));
+
+	it("銘柄の写真が別の日なら日付ごとに分け、写真番号と枠も振り分ける", async () => {
+		const userId = await freshUser();
+		const BOX0 = { top: 0, bottom: 0.5, left: 0, right: 0.5 };
+		const BOX2 = { top: 0.5, bottom: 1, left: 0.5, right: 1 };
+		const result = await bulkRegisterFromScan(userId, {
+			seenOn: "2026-12-05",
+			photoCount: 3,
+			photoDates: ["2026-12-01", "2026-12-01", "2026-12-03"],
+			items: [
+				{
+					wine: { name: "2日に分かれたワイン" },
+					sighting: {
+						photoIndex: 2,
+						photoIndexes: [0, 2],
+						photoBoxes: [
+							{ photoIndex: 0, box: BOX0 },
+							{ photoIndex: 2, box: BOX2 },
+						],
+						price: 5000,
+					},
+				},
+				// 同じ日の写真2枚に写った銘柄は1件のまま(#574)
+				{
+					wine: { name: "同じ日のワイン" },
+					sighting: { photoIndex: 0, photoIndexes: [0, 1] },
+				},
+			],
+		});
+		expect(result).toMatchObject({ createdCount: 2, encounterCount: 3 });
+
+		const { entries } = await listDrunkWines(userId);
+		const split = entries.find((e) => e.name === "2日に分かれたワイン");
+		const rows = await encounterRows(split?.id as string);
+		expect(
+			rows.map((r) => ({
+				occurredOn: r.occurredOn,
+				photoIndex: r.photoIndex,
+				photoIndexes: r.photoIndexes,
+				photoBoxes: r.photoBoxes,
+				price: r.price,
+				batchId: r.batchId,
+			})),
+		).toEqual([
+			{
+				occurredOn: "2026-12-01",
+				photoIndex: 0,
+				photoIndexes: [0],
+				photoBoxes: [{ photoIndex: 0, box: BOX0 }],
+				price: 5000,
+				batchId: result.batchId,
+			},
+			{
+				occurredOn: "2026-12-03",
+				photoIndex: 2,
+				photoIndexes: [2],
+				photoBoxes: [{ photoIndex: 2, box: BOX2 }],
+				price: 5000,
+				batchId: result.batchId,
+			},
+		]);
+		// 集計キャッシュは分けた記録の両方を数える
+		expect(split).toMatchObject({
+			encounterCount: 2,
+			lastEncounteredOn: "2026-12-03",
+		});
+
+		const same = entries.find((e) => e.name === "同じ日のワイン");
+		const sameRows = await encounterRows(same?.id as string);
+		expect(sameRows).toHaveLength(1);
+		expect(sameRows[0]).toMatchObject({
+			occurredOn: "2026-12-01",
+			photoIndexes: [0, 1],
+		});
+	});
+
+	it("日付の無い写真・写真の対応が無い銘柄は一括の日付を使う", async () => {
+		const userId = await freshUser();
+		await bulkRegisterFromScan(userId, {
+			seenOn: "2026-12-05",
+			photoCount: 2,
+			photoDates: ["2026-12-01", null],
+			items: [
+				{
+					wine: { name: "日付なしの写真にも写ったワイン" },
+					sighting: { photoIndex: 0, photoIndexes: [0, 1] },
+				},
+				{ wine: { name: "写真の対応が無いワイン" } },
+			],
+		});
+		const { entries } = await listDrunkWines(userId);
+		const mixed = entries.find(
+			(e) => e.name === "日付なしの写真にも写ったワイン",
+		);
+		expect(
+			(await encounterRows(mixed?.id as string)).map((r) => r.occurredOn),
+		).toEqual(["2026-12-01", "2026-12-05"]);
+		const unmapped = entries.find((e) => e.name === "写真の対応が無いワイン");
+		expect(
+			(await encounterRows(unmapped?.id as string)).map((r) => r.occurredOn),
+		).toEqual(["2026-12-05"]);
+	});
+
+	it("「飲んだ」は一番新しい日付の記録にだけ付け、評価・メモもそこに置く", async () => {
+		const userId = await freshUser();
+		const result = await bulkRegisterFromScan(userId, {
+			photoCount: 2,
+			photoDates: ["2026-12-01", "2026-12-03"],
+			items: [
+				{
+					wine: { name: "見かけてから飲んだワイン" },
+					sighting: { photoIndex: 0, photoIndexes: [0, 1], price: 3000 },
+					tasting: { rating: 4, memo: "おいしい" },
+				},
+			],
+		});
+		expect(result).toMatchObject({ encounterCount: 2, drankCount: 1 });
+		const { entries } = await listDrunkWines(userId);
+		const rows = await encounterRows(entries[0]?.id as string);
+		expect(
+			rows.map((r) => ({
+				occurredOn: r.occurredOn,
+				drank: r.drank,
+				rating: r.rating,
+				memo: r.memo,
+				price: r.price,
+			})),
+		).toEqual([
+			{
+				occurredOn: "2026-12-01",
+				drank: false,
+				rating: null,
+				memo: null,
+				price: 3000,
+			},
+			{
+				occurredOn: "2026-12-03",
+				drank: true,
+				rating: 4,
+				memo: "おいしい",
+				price: 3000,
+			},
+		]);
+		expect(entries[0]).toMatchObject({
+			tastingCount: 1,
+			lastDrankOn: "2026-12-03",
+			encounterCount: 2,
+		});
+	});
+
+	it("飲んだ日を入れていれば、その日付の記録を「飲んだ」にする", async () => {
+		const userId = await freshUser();
+		await bulkRegisterFromScan(userId, {
+			photoCount: 2,
+			photoDates: ["2026-12-01", "2026-12-03"],
+			items: [
+				{
+					wine: { name: "最初の日に飲んだワイン" },
+					sighting: { photoIndex: 0, photoIndexes: [0, 1] },
+					tasting: { drankOn: "2026-12-01" },
+				},
+			],
+		});
+		const { entries } = await listDrunkWines(userId);
+		const rows = await encounterRows(entries[0]?.id as string);
+		expect(rows.map((r) => [r.occurredOn, r.drank])).toEqual([
+			["2026-12-01", true],
+			["2026-12-03", false],
+		]);
+	});
+
+	it("既存エントリには、記録済みの日付(skipDates)の体験記録を作らない(#706)", async () => {
+		const userId = await freshUser();
+		const existing = await createDrunkWine(userId, {
+			name: "12/1に記録済みのワイン",
+			status: "spotted",
+		});
+		const result = await bulkRegisterFromScan(userId, {
+			photoCount: 2,
+			photoDates: ["2026-12-01", "2026-12-03"],
+			items: [
+				{
+					existingId: existing.id,
+					sighting: { photoIndex: 0, photoIndexes: [0, 1] },
+					skipDates: ["2026-12-01"],
+				},
+			],
+		});
+		expect(result).toMatchObject({ matchedCount: 1, encounterCount: 1 });
+		const rows = await encounterRows(existing.id);
+		expect(rows.map((r) => [r.occurredOn, r.photoIndexes])).toEqual([
+			["2026-12-03", [1]],
+		]);
+	});
+
+	it("写真ごとの日付が無い入力は従来どおり1件で、一括の日付になる", async () => {
+		const userId = await freshUser();
+		await bulkRegisterFromScan(userId, {
+			seenOn: "2026-12-05",
+			photoCount: 2,
+			items: [
+				{
+					wine: { name: "従来の入力のワイン" },
+					sighting: { photoIndex: 0, photoIndexes: [0, 1] },
+				},
+			],
+		});
+		const { entries } = await listDrunkWines(userId);
+		const rows = await encounterRows(entries[0]?.id as string);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({
+			occurredOn: "2026-12-05",
+			photoIndexes: [0, 1],
+		});
+	});
+
+	it("分けた記録も取り消しで消え、既存エントリの集計が戻る", async () => {
+		const userId = await freshUser();
+		const existing = await createDrunkWine(userId, {
+			name: "取り消すワイン",
+			status: "spotted",
+		});
+		const before = await getDrunkWine(userId, existing.id);
+		const result = await bulkRegisterFromScan(userId, {
+			photoCount: 2,
+			photoDates: ["2026-12-01", "2026-12-03"],
+			items: [
+				{
+					existingId: existing.id,
+					sighting: { photoIndex: 0, photoIndexes: [0, 1] },
+				},
+			],
+		});
+		expect((await encounterRows(existing.id)).length).toBe(2);
+		await undoImportBatch(userId, result.batchId);
+		expect(await encounterRows(existing.id)).toEqual([]);
+		const after = await getDrunkWine(userId, existing.id);
+		expect(after.encounterCount).toBe(before.encounterCount);
+		expect(after.lastEncounteredOn).toBe(before.lastEncounteredOn);
+	});
+
+	it("詳細は1銘柄の記録を日付順にすべて返し、履歴は銘柄で数えて日付の範囲を返す", async () => {
+		const userId = await freshUser();
+		const existing = await createDrunkWine(userId, {
+			name: "既存のワイン",
+			status: "spotted",
+		});
+		const result = await bulkRegisterFromScan(userId, {
+			seenOn: "2026-12-05",
+			photoCount: 2,
+			photoDates: ["2026-12-03", "2026-12-01"],
+			items: [
+				{
+					wine: { name: "新規のワイン" },
+					sighting: { photoIndex: 0, photoIndexes: [0, 1] },
+				},
+				{
+					existingId: existing.id,
+					sighting: { photoIndex: 0, photoIndexes: [0, 1] },
+				},
+			],
+		});
+		const detail = await getImportBatchDetail(userId, result.batchId);
+		expect(detail.createdEntries[0]?.sightings.map((s) => s.seenOn)).toEqual([
+			"2026-12-01",
+			"2026-12-03",
+		]);
+		expect(detail.matchedSightings).toHaveLength(2);
+		expect(detail.encounterDateRange).toEqual({
+			from: "2026-12-01",
+			to: "2026-12-03",
+		});
+
+		const [summary] = await listImportBatches(userId);
+		expect(summary).toMatchObject({
+			createdCount: 1,
+			matchedCount: 1,
+			encounterCount: 4,
+			encounterDateRange: { from: "2026-12-01", to: "2026-12-03" },
+		});
+	});
+
+	it("写真ごとの日付の数が写真の枚数と合わない入力は弾く", async () => {
+		const { bulkRegisterFromScanInput } = await import(
+			"#/lib/import-batch/schema"
+		);
+		const parsed = bulkRegisterFromScanInput.safeParse({
+			photoCount: 2,
+			photoDates: ["2026-12-01"],
+			items: [{ wine: { name: "x" } }],
+		});
+		expect(parsed.success).toBe(false);
+		// 記録済みの日付の除外は既存エントリにだけ指定できる
+		const skipOnNew = bulkRegisterFromScanInput.safeParse({
+			photoCount: 1,
+			items: [{ wine: { name: "x" }, skipDates: ["2026-12-01"] }],
+		});
+		expect(skipOnNew.success).toBe(false);
+	});
+});
+
 describe("一括登録の銘柄写真", () => {
 	const JPEG_1X1_BYTES = Uint8Array.from(
 		atob(
@@ -525,7 +835,7 @@ describe("一括登録の銘柄写真", () => {
 			// 一括登録の履歴の詳細にも出る
 			const detail = await getImportBatchDetail(userId, result.batchId);
 			expect(detail.createdEntries[0]?.photoBoxes).toEqual([BOX, null, BOX2]);
-			expect(detail.createdEntries[0]?.sighting?.photoBoxes).toEqual([
+			expect(detail.createdEntries[0]?.sightings[0]?.photoBoxes).toEqual([
 				BOX,
 				null,
 				BOX2,
@@ -956,12 +1266,12 @@ describe("getImportBatchDetail", () => {
 		});
 		// 新規銘柄はバッチ写真の複製を持つ(先頭=代表の規則は表示側と同じ)
 		expect(created?.photoUrls.length).toBeGreaterThan(0);
-		expect(created?.sighting).toMatchObject({
+		expect(created?.sightings[0]).toMatchObject({
 			placeName: "詳細の店",
 			seenOn: "2026-08-01",
 			price: 24000,
 		});
-		expect(created?.sighting?.photoUrl).toBeTruthy();
+		expect(created?.sightings[0]?.photoUrl).toBeTruthy();
 
 		expect(detail.matchedSightings).toHaveLength(1);
 		expect(detail.matchedSightings[0]).toMatchObject({

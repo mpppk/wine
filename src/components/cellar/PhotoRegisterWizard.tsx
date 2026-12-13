@@ -1,6 +1,18 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+	keepPreviousData,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ListChecksIcon, PencilIcon, SparklesIcon, XIcon } from "lucide-react";
+import {
+	CalendarIcon,
+	CopyCheckIcon,
+	ListChecksIcon,
+	PencilIcon,
+	SparklesIcon,
+	XIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
 	analyzeBlockReason,
@@ -14,10 +26,14 @@ import {
 } from "#/components/cellar/encounter-payload";
 import { ImportCandidateCard } from "#/components/cellar/ImportCandidateCard";
 import {
+	applyAlreadyRecordedDefaults,
 	buildBulkRegisterInput,
 	buildImportCards,
 	detachExisting,
 	type ImportCardState,
+	patchImportCard,
+	recordedDaysForCard,
+	recordedDaysLabel,
 	resolveReviewPhotoPreviews,
 	summarizeImportCards,
 	validateImportCards,
@@ -26,12 +42,18 @@ import {
 	consumeLabelAnalysisJob,
 	submitLabelAnalysisJob,
 } from "#/components/cellar/label-analysis";
-import { firstTakenOn } from "#/components/cellar/photo-exif";
+import { photoTakenOnDates } from "#/components/cellar/photo-exif";
+import { photoFingerprint } from "#/components/cellar/photo-fingerprint-client";
 import {
 	acceptPhotoFiles,
 	detachPhotoFiles,
 	remainingPhotoSlots,
 } from "#/components/cellar/photo-picker";
+import {
+	photosToLookUp,
+	registeredByLocalId,
+	splitRegisteredPhotos,
+} from "#/components/cellar/registered-photos";
 import { fetchBatchPhotoFiles } from "#/components/cellar/rescan-photos";
 import {
 	buildSingleWineHandoff,
@@ -80,11 +102,21 @@ import {
 } from "#/lib/credit/use-credit";
 import { todayCalendarDate } from "#/lib/date/calendar-date";
 import { formatDateTimeJst } from "#/lib/date/display";
+import { formatShortCalendarDate } from "#/lib/drunk-wine/already-recorded";
 import {
 	MAX_PHOTO_SIZE_LABEL,
 	PHOTO_ACCEPT_ATTR,
 	PHOTO_FORMATS_LABEL_JA,
 } from "#/lib/drunk-wine/photo";
+import {
+	type PhotoFingerprint,
+	registeredPhotoLabel,
+} from "#/lib/drunk-wine/photo-fingerprint";
+import {
+	distinctDates,
+	latestDate,
+	type PhotoDates,
+} from "#/lib/import-batch/photo-dates";
 import { duplicatePlaceNameMessage } from "#/lib/place/place";
 import { MAX_PHOTOS_PER_IMPORT_BATCH } from "#/lib/place/schema";
 import type {
@@ -95,6 +127,10 @@ import type { LabelJobSighting } from "#/lib/services/label-job-service";
 import type { PlaceEntry } from "#/lib/services/place-service";
 import { cn } from "#/lib/utils";
 import { adoptLabelJobPhotosToBatch } from "#/server/ai";
+import {
+	findRegisteredPhotos,
+	listEncounterDaysForWines,
+} from "#/server/drunk-wine";
 import { bulkRegisterFromScan, undoImportBatch } from "#/server/place";
 
 // 写真からのワイン登録ウィザード(Issue #358)。「ワインを記録」(/cellar/new)の
@@ -133,6 +169,9 @@ interface RescanSource {
 	createdAt: number;
 }
 
+/** 登録済みの写真の照合結果のキャッシュキー(#707)。登録の完了で捨てる。 */
+const REGISTERED_PHOTOS_QUERY_KEY = "registered-photos";
+
 /** 選択中の写真1枚。プレビューURLは解放が要るので localId で同定する。 */
 interface PhotoItem {
 	localId: string;
@@ -144,6 +183,25 @@ interface PhotoItem {
 	 * ために持つ——足したつもりのページを撮り違えても気付けないため。
 	 */
 	source: "rescan" | "picked";
+	/**
+	 * 元ファイルの指紋(#707)。登録済みの写真かを照合する。再解析で読み直した
+	 * 保存済みの写真は元ファイルではないので null(照合しない)。
+	 */
+	fingerprint: PhotoFingerprint | null;
+	/**
+	 * この写真の日付 "YYYY-MM-DD"(#712)。選んだ時点の EXIF の撮影日で始まり、
+	 * サムネイルの下から写真ごとに直せる。null は「日付なし」で、撮影日欄の日付を使う
+	 * (再解析で読み直した保存済みの写真は EXIF が消えているので常に null)。
+	 * 体験記録の日付は、銘柄が写っていた写真のこの日付で決まる。
+	 */
+	takenOn: string | null;
+}
+
+/** 解析に使った写真1枚ぶんの控え(#712)。登録時に写真ごとの日付を引くのに使う。 */
+interface AnalyzedPhoto {
+	localId: string;
+	/** 解析を投入した時点の日付。写真をもう外していたらこちらを使う */
+	takenOn: string | null;
 }
 
 export interface PhotoRegisterWizardProps {
@@ -199,6 +257,11 @@ export interface PhotoRegisterWizardProps {
 		 * 受け取って開いた回でも場所・撮影日を選び直させずに復元する。
 		 */
 		sighting?: LabelJobSighting;
+		/**
+		 * ジョブが解析に使った写真ごとの日付(#712)。`photoCount` と同じ長さ。
+		 * 受け取って開いた回は手元に写真が無いので、ここから体験記録の日付を決める。
+		 */
+		photoDates?: (string | null)[];
 	};
 }
 
@@ -270,14 +333,84 @@ export function PhotoRegisterWizard({
 	// 「触られた」側に倒す(基準を復元値にすると、同じ日付が黙って落ちる)。
 	const defaultSeenOnRef = useRef(todayCalendarDate());
 
+	// ---- 写真ごとの日付(#712) ----
+	//
+	// 体験記録の日付は「その銘柄が写っていた写真の日付」で決まる(分け方はサーバの
+	// `planItemEncounters`)。写真の日付は選んだ時点の EXIF で始まり、サムネイルの下から
+	// 写真ごとに直せる。日付の無い写真は撮影日欄の日付を使う。
+	//
+	// 解析に使った写真の控え。**候補の `photoIndexes` はこの並びを指す**ので、登録時の
+	// 写真ごとの日付もこの並びで送る。受け取って開いた回(写真が手元に無い)は null で、
+	// ジョブに残した写真ごとの日付を使う。
+	const [analyzedPhotos, setAnalyzedPhotos] = useState<AnalyzedPhoto[] | null>(
+		null,
+	);
+	const analyzingPhotosRef = useRef<AnalyzedPhoto[]>([]);
+	const [editingDatePhotoId, setEditingDatePhotoId] = useState<string | null>(
+		null,
+	);
+	const setPhotoDate = (localId: string, takenOn: string | null) => {
+		setPhotos((prev) =>
+			prev.map((p) => (p.localId === localId ? { ...p, takenOn } : p)),
+		);
+	};
+
+	// ---- 登録済みの写真を既定で外す(#707) ----
+	//
+	// 選んだ写真の指紋を照合し、登録済みなら解析対象から外す(写真ごとに戻せる)。
+	// 解析・見積・記録フォームへの引き渡し・写真の保存は、すべて外した後の
+	// `activePhotos` を使う——どこか1つでも `photos` を使うと、外したはずの写真に
+	// クレジットを払う・登録してしまう。
+	const [includedAnyway, setIncludedAnyway] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
+	const lookups = photosToLookUp(photos);
+	const {
+		data: registeredResults,
+		isLoading: checkingRegistered,
+		isError: registeredCheckFailed,
+	} = useQuery({
+		queryKey: [
+			REGISTERED_PHOTOS_QUERY_KEY,
+			lookups.map((p) => p.fingerprint.sha256),
+		],
+		queryFn: () =>
+			findRegisteredPhotos({
+				data: { fingerprints: lookups.map((p) => p.fingerprint) },
+			}),
+		enabled: lookups.length > 0,
+		// 照合の失敗は「登録済みなし」と同じに倒す(解析の導線を止めない)
+		retry: false,
+	});
+	const registeredPhotos = registeredByLocalId(lookups, registeredResults);
+	const { active: activePhotos, excluded: excludedPhotos } =
+		splitRegisteredPhotos(photos, registeredPhotos, includedAnyway);
+
+	/**
+	 * 解析に使った写真ごとの日付(#712)。登録・同じ日の記録の除外(#706)・記録フォームへの
+	 * 引き継ぎが共有する。解析の後に写真の日付を直したらそれを使い、写真をもう外して
+	 * いたら解析した時点の日付を使う。
+	 */
+	const analyzedPhotoDates: PhotoDates | undefined = analyzedPhotos
+		? analyzedPhotos.map(({ localId, takenOn }) => {
+				const photo = photos.find((p) => p.localId === localId);
+				return photo ? photo.takenOn : takenOn;
+			})
+		: receivedJob?.photoDates;
+	// 解析に使う写真の実際の日付(日付なしは撮影日欄の日付)。食い違いの注意に使う
+	const activeDates = distinctDates(
+		activePhotos.map((p) => p.takenOn ?? (seenOn || null)),
+	);
+
 	// 解析を押す前に「この枚数でいくら要るか」を出す。押してから残高不足で弾かれると、
 	// 写真を選び直す手間だけが無駄になる(サーバ側の予約 estimateWineListReserveTokens と
 	// 同じ式を共有するので、見積を変えても表示だけ古くなることはない)。
-	const requiredCredits = creditsForPhotos(route, photos.length);
+	const requiredCredits = creditsForPhotos(route, activePhotos.length);
 	// あと何枚足せるか。再解析では元バッチの写真を含めた残りになる(#428)
 	const remainingSlots = remainingPhotoSlots(photos.length);
 	// いま選んでいる写真の印。解析済みの印と一致する間は「同じ解析」なので押させない。
-	const photoKey = photoSetKey(photos.map((p) => p.localId));
+	// 登録済みとして外した写真は含めない(戻すと別の解析になる)。
+	const photoKey = photoSetKey(activePhotos.map((p) => p.localId));
 	// null = 未ログイン・取得中・取得失敗。残高0と区別できないので不足判定には使わない
 	const balance = useCreditBalanceValue();
 	const insufficientCredits = balance !== null && balance < requiredCredits;
@@ -307,6 +440,9 @@ export function PhotoRegisterWizard({
 						file,
 						previewUrl: URL.createObjectURL(file),
 						source: "rescan" as const,
+						fingerprint: null,
+						// 保存済みの写真は EXIF が消えているので日付なし(撮影日欄の日付を使う)
+						takenOn: null,
 					})),
 					...prev,
 				]);
@@ -331,9 +467,17 @@ export function PhotoRegisterWizard({
 	 * 引き継ぐと、1本のエチケットを撮っただけの回にも「今日そこで出会った」という
 	 * 記録が黙って付く。
 	 */
-	const encounterHandoff = (): WineEncounterDraft | undefined => {
+	const encounterHandoff = (
+		/**
+		 * 引き継ぐ写真ごとの日付(#712)。あれば**一番新しい日付**を記録の日付にする
+		 * (日付の無い写真は撮影日欄の日付)。食い違いはフォーム側で知らせる。
+		 */
+		photoDates?: PhotoDates,
+	): WineEncounterDraft | undefined => {
 		const touchedPlace = placeChoice !== NO_PLACE;
-		const touchedSeenOn = seenOn !== defaultSeenOnRef.current;
+		const date =
+			latestDate((photoDates ?? []).map((d) => d ?? seenOn)) ?? seenOn;
+		const touchedSeenOn = date !== defaultSeenOnRef.current;
 		if (!touchedPlace && !touchedSeenOn) return undefined;
 		return {
 			...EMPTY_ENCOUNTER_DRAFT,
@@ -344,7 +488,7 @@ export function PhotoRegisterWizard({
 					: {}),
 			// 場所を選んだ回は、既定のままの撮影日も一緒に渡す(「今日そこで出会った」が
 			// この回の記録として意味を持つため)
-			occurredOn: seenOn,
+			occurredOn: date,
 		};
 	};
 
@@ -371,10 +515,65 @@ export function PhotoRegisterWizard({
 	const updateCard = (localId: string, patch: Partial<ImportCardState>) => {
 		setCards(
 			(prev) =>
-				prev?.map((c) => (c.localId === localId ? { ...c, ...patch } : c)) ??
-				null,
+				prev?.map((c) =>
+					c.localId === localId ? patchImportCard(c, patch) : c,
+				) ?? null,
 		);
 	};
+
+	// ---- 同じ日に記録済みの銘柄を既定で除外する(#706) ----
+	//
+	// 既存一致した銘柄の体験記録の日付を**レビューを開いた時点で**引き直す。解析
+	// ジョブの結果は後から受け取れるので、解析時点の情報で判定すると、その間に
+	// 登録した分を見落とす。
+	const existingWineIds = [
+		...new Set(
+			(cards ?? []).flatMap((c) => (c.existing ? [c.existing.id] : [])),
+		),
+	].sort();
+	const { data: encounterDays } = useQuery({
+		queryKey: ["encounter-days", existingWineIds],
+		queryFn: () =>
+			listEncounterDaysForWines({ data: { wineIds: existingWineIds } }),
+		enabled: existingWineIds.length > 0,
+		// 銘柄を編集して既存一致が外れると ID の集合が変わる。引き直している間に
+		// 空の結果で判定すると、自動で外したカードが一瞬選択に戻ってしまう。
+		placeholderData: keepPreviousData,
+	});
+	// 日付が届いたとき・撮影日が変わったとき・カードが変わったときに既定を当て直す。
+	// 変化が無ければ同じ配列が返るので、cards を依存に入れてもループしない。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: cards は読まないが、新しい解析結果・既存一致の解除のたびに当て直すために依存へ入れる
+	useEffect(() => {
+		if (!encounterDays) return;
+		setCards((prev) =>
+			prev
+				? applyAlreadyRecordedDefaults(
+						prev,
+						encounterDays,
+						seenOn,
+						analyzedPhotoDates,
+					)
+				: prev,
+		);
+		// 写真ごとの日付(#712)を直したときも当て直す。配列は毎回作り直すので中身で比べる
+	}, [
+		encounterDays,
+		seenOn,
+		cards,
+		JSON.stringify(analyzedPhotoDates ?? null),
+	]);
+	const today = todayCalendarDate();
+	const recordedLabelFor = (card: ImportCardState): string | undefined => {
+		// 記録の日付は写っていた写真の日付ごとに判定する(#712)。一部の日付だけ
+		// 記録済みなら、カードは選択したまま残りの日付の記録だけを足す
+		const recorded = encounterDays
+			? recordedDaysForCard(card, encounterDays, seenOn, analyzedPhotoDates)
+			: null;
+		return recorded ? recordedDaysLabel(recorded, today) : undefined;
+	};
+	const excludedAsRecorded = (cards ?? []).filter(
+		(c) => !c.selected && recordedLabelFor(c) !== undefined,
+	).length;
 
 	const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
 		const files = Array.from(e.target.files ?? []);
@@ -393,19 +592,41 @@ export function PhotoRegisterWizard({
 		// (既定の今日のままのときだけ)。一度でも変えた日付・再解析や受け取った
 		// ジョブから復元した日付は上書きしない。EXIFなし・取得失敗時は黙って
 		// 既定のまま(フォールバック)。
+		//
+		// 写真ごとの日付(#712)もここで読む。撮影日欄に入れるのは**一番新しい**撮影日
+		// (記録フォームへの引き継ぎ・記録フォームの自動入力とそろえる)。
+		const takenOnDates = await photoTakenOnDates(detached.accepted);
 		if (seenOn === defaultSeenOnRef.current) {
-			const takenOn = await firstTakenOn(detached.accepted);
+			const takenOn = latestDate([
+				...photos.map((p) => p.takenOn),
+				...takenOnDates,
+			]);
 			if (takenOn) setSeenOn(takenOn);
 		}
+		// 元ファイルの指紋(#707)。選んだ時点で求めて、登録済みの写真かを照合する
+		const fingerprints = await Promise.all(
+			detached.accepted.map((file) => photoFingerprint(file)),
+		);
 		setPhotos((prev) => [
 			...prev,
-			...detached.accepted.map((file) => ({
+			...detached.accepted.map((file, index) => ({
 				localId: `p${newIdRef.current++}`,
 				file,
 				previewUrl: URL.createObjectURL(file),
 				source: "picked" as const,
+				fingerprint: fingerprints[index] ?? null,
+				takenOn: takenOnDates[index] ?? null,
 			})),
 		]);
+	};
+
+	const toggleIncludeAnyway = (localId: string) => {
+		setIncludedAnyway((prev) => {
+			const next = new Set(prev);
+			if (next.has(localId)) next.delete(localId);
+			else next.add(localId);
+			return next;
+		});
 	};
 
 	const removePhoto = (localId: string) => {
@@ -447,10 +668,12 @@ export function PhotoRegisterWizard({
 	const { mutate: analyze, isPending: isSubmittingJob } = useMutation({
 		mutationFn: () =>
 			submitLabelAnalysisJob(
-				photos.map((p) => p.file),
+				activePhotos.map((p) => p.file),
 				"wine_list",
 				// 完了を待たずに離脱しても場所・撮影日を復元できるようジョブに残す(#498)
 				sightingForJob(),
+				// 写真ごとの日付も残す(#712)。受け取って開いた回に記録の日付を決めるのに使う
+				activePhotos.map((p) => p.takenOn),
 			),
 		onSuccess: (result) => {
 			// 投入時点で予約が立つ(=残高が動く)ので、ここで残高表示を更新する。
@@ -482,9 +705,12 @@ export function PhotoRegisterWizard({
 		result: WineListAnalysisOutcome,
 		analyzedKey: string,
 		photoCount: number,
+		/** 解析に使った写真の控え(#712)。受け取って開いた回は null(ジョブの日付を使う) */
+		analyzed: AnalyzedPhoto[] | null,
 	) => {
 		setAnalyzedPhotoKey(analyzedKey);
 		setAnalyzedPhotoCount(photoCount);
+		setAnalyzedPhotos(analyzed);
 		if (result.candidates.length === 0) {
 			// **空のレビュー画面へは進めない**。読み取れなかった回に要るのは撮り直しの
 			// 導線であって、0件のカード一覧ではない。写真の画面に留めたまま理由を出す
@@ -504,11 +730,17 @@ export function PhotoRegisterWizard({
 		// 誤判定だった場合はフォームから戻ればそのまま一括登録を続けられる。
 		const single = singleWineCandidate(result.candidates, result.summary);
 		if (single) {
+			// 写真ごとの日付(#712)。記録の日付は一番新しい日付にし、食い違いは
+			// 記録フォームで知らせる
+			const dates = analyzed
+				? analyzed.map((a) => a.takenOn)
+				: receivedJob?.photoDates;
 			onSwitchToManual(
 				buildSingleWineHandoff(
 					single,
-					photos.map((p) => p.file),
-					encounterHandoff(),
+					activePhotos.map((p) => p.file),
+					encounterHandoff(dates),
+					dates,
 				),
 			);
 		}
@@ -528,7 +760,12 @@ export function PhotoRegisterWizard({
 			.catch(() => {});
 		// 受け取った回は手元に写真が無い(離脱しているので当然)。いまの選択(空)を
 		// 解析済みの印にしておくと、写真を足すまで解析ボタンが開かない。
-		applyWineListResult(receivedJob.result, photoKey, receivedJob.photoCount);
+		applyWineListResult(
+			receivedJob.result,
+			photoKey,
+			receivedJob.photoCount,
+			null,
+		);
 	}, [receivedJob, queryClient]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 完了の1回だけ処理する
@@ -552,6 +789,7 @@ export function PhotoRegisterWizard({
 			job.wineList,
 			analyzingPhotoKeyRef.current,
 			job.photoCount,
+			analyzingPhotosRef.current,
 		);
 	}, [job, queryClient]);
 
@@ -567,9 +805,10 @@ export function PhotoRegisterWizard({
 	const analyzeBlocked = analyzeBlockReason({
 		photoKey,
 		analyzedPhotoKey,
-		photoCount: photos.length,
+		photoCount: activePhotos.length,
 		analyzing: isAnalyzing,
-		loadingPhotos: loadingRescanPhotos,
+		// 登録済みかの照合が返るまでは押させない(外すはずの写真に払わせない)
+		loadingPhotos: loadingRescanPhotos || checkingRegistered,
 		insufficientCredits,
 		missingPlaceName: placeChoice === NEW_PLACE && !newPlaceName.trim(),
 	});
@@ -600,7 +839,12 @@ export function PhotoRegisterWizard({
 						// バッチへ載るのは常にその写真で、候補の `photoIndexes` もその配列を
 						// 指している。手元の枚数で申告すると、解析の後に写真を足した回に
 						// 「載る写真の枚数」とズレる(#482 / #617)。
-						photoCount: analyzedPhotoCount ?? photos.length,
+						photoCount: analyzedPhotoCount ?? activePhotos.length,
+						// 写真ごとの日付(#712)。体験記録の日付をその銘柄が写っていた写真の
+						// 日付で決める。並びは解析に使った写真(= 候補の photoIndexes)の順
+						...(analyzedPhotoDates ? { photoDates: analyzedPhotoDates } : {}),
+						// 一部の日付だけ記録済みの銘柄は、その日付の記録を作らない(#706)
+						...(encounterDays ? { encounterDays } : {}),
 					}),
 				}));
 			setRegistered(result);
@@ -624,7 +868,7 @@ export function PhotoRegisterWizard({
 				// 引き継げなかった回の逃げ道(判定は `resolveBatchPhotoFallback`)。
 				const fallback = resolveBatchPhotoFallback({
 					adopted,
-					localCount: photos.length,
+					localCount: activePhotos.length,
 					analyzedCount: analyzedPhotoCount,
 				});
 				if (fallback === "unavailable") {
@@ -635,7 +879,7 @@ export function PhotoRegisterWizard({
 				if (fallback === "upload") {
 					await uploadImportBatchPhotos(
 						result.batchId,
-						photos.map((p) => p.file),
+						activePhotos.map((p) => p.file),
 					);
 				}
 			} catch (e) {
@@ -651,6 +895,10 @@ export function PhotoRegisterWizard({
 			// リスクはもう無い(離脱ガードの対象から外す)。完了画面(取り消し導線)を出す。
 			doneRef.current = true;
 			setCompleted(true);
+			// 登録した写真はもう「登録済み」。続けて同じ写真を選んだら照合し直させる
+			void queryClient.invalidateQueries({
+				queryKey: [REGISTERED_PHOTOS_QUERY_KEY],
+			});
 		},
 		onError: (e: Error) => setError(e.message || "登録に失敗しました"),
 	});
@@ -670,7 +918,7 @@ export function PhotoRegisterWizard({
 	// カードの photoIndexes と同じ並びにする。選ぶ規則は `resolveReviewPhotoPreviews`
 	// の1箇所に寄せる（受け取り回はジョブの写真、手元がある回は手元を優先）。
 	const photoPreviews: readonly string[] = resolveReviewPhotoPreviews(
-		photos.map((p) => p.previewUrl),
+		activePhotos.map((p) => p.previewUrl),
 		receivedJob?.photoUrls,
 	);
 
@@ -712,45 +960,129 @@ export function PhotoRegisterWizard({
 						</Label>
 						{photos.length > 0 && (
 							<ul className="flex flex-wrap gap-3">
-								{photos.map((p, index) => (
-									<li
-										key={p.localId}
-										className="relative h-24 w-24 rounded-md border border-border"
-									>
-										<img
-											src={p.previewUrl}
-											alt={`写真${index + 1}`}
-											className="h-full w-full rounded-md object-cover"
-											width={96}
-											height={96}
-										/>
-										<span className="absolute left-1 top-1 rounded bg-foreground/80 px-1 py-0.5 text-[10px] font-medium leading-none text-background">
-											{index + 1}枚目
-										</span>
-										{p.source === "rescan" && (
-											// どれが元バッチの写真かが見えないと、足したつもりの
-											// ページを撮り違えても気付けない(#428)
-											<span className="absolute inset-x-0 bottom-0 rounded-b-md bg-foreground/70 py-0.5 text-center text-[10px] leading-none text-background">
-												元の写真
-											</span>
-										)}
-										<button
-											type="button"
-											aria-label={`写真${index + 1}を削除`}
-											// 解析中は写真を触らせない。走っているのは投入した時点の
-											// 写真なので、途中で増減すると結果と手元の写真がずれる。
-											disabled={isAnalyzing}
-											onClick={() => removePhoto(p.localId)}
-											className={cn(
-												"absolute right-1 top-1 rounded-full bg-foreground/70 p-1 text-background transition-colors hover:bg-foreground",
-												TAP_TARGET_44,
+								{photos.map((p, index) => {
+									const registeredPhoto = registeredPhotos.get(p.localId);
+									const excluded = excludedPhotos.includes(p);
+									return (
+										<li key={p.localId} className="flex w-24 flex-col gap-1">
+											<div className="relative h-24 w-24 rounded-md border border-border">
+												<img
+													src={p.previewUrl}
+													alt={`写真${index + 1}`}
+													className={cn(
+														"h-full w-full rounded-md object-cover",
+														// 外した写真は解析に使わないことが一目で分かるように薄くする
+														excluded && "opacity-40",
+													)}
+													width={96}
+													height={96}
+												/>
+												<span className="absolute left-1 top-1 rounded bg-foreground/80 px-1 py-0.5 text-[10px] font-medium leading-none text-background">
+													{index + 1}枚目
+												</span>
+												{p.source === "rescan" && (
+													// どれが元バッチの写真かが見えないと、足したつもりの
+													// ページを撮り違えても気付けない(#428)
+													<span className="absolute inset-x-0 bottom-0 rounded-b-md bg-foreground/70 py-0.5 text-center text-[10px] leading-none text-background">
+														元の写真
+													</span>
+												)}
+												<button
+													type="button"
+													aria-label={`写真${index + 1}を削除`}
+													// 解析中は写真を触らせない。走っているのは投入した時点の
+													// 写真なので、途中で増減すると結果と手元の写真がずれる。
+													disabled={isAnalyzing}
+													onClick={() => removePhoto(p.localId)}
+													className={cn(
+														"absolute right-1 top-1 rounded-full bg-foreground/70 p-1 text-background transition-colors hover:bg-foreground",
+														TAP_TARGET_44,
+													)}
+												>
+													<XIcon className="size-4" aria-hidden />
+												</button>
+												{registeredPhoto && (
+													<span className="absolute inset-x-0 bottom-0 rounded-b-md bg-amber-900/80 py-0.5 text-center text-[10px] leading-none text-white">
+														{excluded ? "除外中" : "登録済み"}
+													</span>
+												)}
+											</div>
+											{/*
+											  写真ごとの日付(#712)。体験記録の日付はこの日付で決まるので、
+											  違っていればここから直せる。日付なしは撮影日欄の日付を使う
+											*/}
+											<button
+												type="button"
+												disabled={isAnalyzing}
+												aria-label={`写真${index + 1}の日付を変更(${
+													p.takenOn ?? "日付なし"
+												})`}
+												onClick={() => setEditingDatePhotoId(p.localId)}
+												className={cn(
+													"inline-flex min-h-6 items-center gap-1 text-left text-[11px] leading-tight underline-offset-2 hover:underline disabled:opacity-50",
+													!p.takenOn && "text-muted-foreground",
+												)}
+											>
+												<CalendarIcon className="size-3 shrink-0" aria-hidden />
+												{p.takenOn
+													? formatShortCalendarDate(p.takenOn, today)
+													: "日付なし"}
+											</button>
+											{registeredPhoto && (
+												<>
+													<p className="text-[11px] leading-tight text-amber-800 dark:text-amber-300">
+														{registeredPhotoLabel(registeredPhoto)}
+													</p>
+													<button
+														type="button"
+														disabled={isAnalyzing}
+														aria-pressed={!excluded}
+														aria-label={`写真${index + 1}を${excluded ? "解析に含める" : "解析から外す"}`}
+														onClick={() => toggleIncludeAnyway(p.localId)}
+														className="text-left text-[11px] leading-tight underline underline-offset-2 disabled:opacity-50"
+													>
+														{excluded ? "解析に含める" : "外す"}
+													</button>
+												</>
 											)}
-										>
-											<XIcon className="size-4" aria-hidden />
-										</button>
-									</li>
-								))}
+										</li>
+									);
+								})}
 							</ul>
+						)}
+						{excludedPhotos.length > 0 && (
+							<p className="inline-flex items-start gap-1 text-sm text-amber-800 dark:text-amber-300">
+								<CopyCheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+								<span>
+									登録済みの写真{excludedPhotos.length}
+									枚を解析から外しました(クレジットの見積にも含めていません)。
+									同じ写真から記録し直す場合は、写真の下の「解析に含める」を押してください。
+								</span>
+							</p>
+						)}
+						{activeDates.length > 1 && (
+							// 別の日の写真が混ざっている(#712)。黙って分けると、1回の登録で
+							// 記録が日付ごとに増える理由が分からない
+							<p className="inline-flex items-start gap-1 text-sm text-amber-800 dark:text-amber-300">
+								<CalendarIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+								<span>
+									別の日の写真が混ざっています(
+									{activeDates
+										.map((date) => formatShortCalendarDate(date, today))
+										.join("・")}
+									)。銘柄ごとに、写っていた写真の日付で記録します。日付が違う写真は、写真の下の日付から直せます。
+								</span>
+							</p>
+						)}
+						{checkingRegistered && (
+							<p className="text-xs text-muted-foreground" aria-live="polite">
+								登録済みの写真か確認しています…
+							</p>
+						)}
+						{registeredCheckFailed && (
+							<p className="text-xs text-muted-foreground">
+								登録済みの写真かを確認できませんでした。選んだ写真はすべて解析に使います。
+							</p>
 						)}
 						<Input
 							id="register-photo"
@@ -822,8 +1154,15 @@ export function PhotoRegisterWizard({
 							type="date"
 							value={seenOn}
 							onChange={(e) => setSeenOn(e.target.value)}
+							aria-describedby="register-seen-on-hint"
 							className="max-w-xs"
 						/>
+						<p
+							id="register-seen-on-hint"
+							className="text-xs text-muted-foreground"
+						>
+							撮影日が分からない写真(スクリーンショットなど)の日付に使います。撮影日が分かる写真は、写真ごとの日付で記録します。
+						</p>
 					</div>
 
 					<LiveRegion tone="alert" className="empty:-mt-6">
@@ -856,6 +1195,11 @@ export function PhotoRegisterWizard({
 									setError("");
 									// 完了時に「この写真は解析済み」と覚えるための控え。
 									analyzingPhotoKeyRef.current = photoKey;
+									// 解析に使う写真と、その時点の日付の控え(#712)
+									analyzingPhotosRef.current = activePhotos.map((p) => ({
+										localId: p.localId,
+										takenOn: p.takenOn,
+									}));
 									analyze();
 								}}
 							>
@@ -875,9 +1219,13 @@ export function PhotoRegisterWizard({
 								variant="ghost"
 								disabled={isAnalyzing}
 								onClick={() => {
-									const encounter = encounterHandoff();
+									const dates = activePhotos.map((p) => p.takenOn);
+									const encounter = encounterHandoff(dates);
 									onSwitchToManual({
-										...takePhotosForEntry(photos.map((p) => p.file)),
+										...takePhotosForEntry(
+											activePhotos.map((p) => p.file),
+											dates,
+										),
 										reason: "manual_choice",
 										...(encounter ? { encounter } : {}),
 									});
@@ -914,8 +1262,8 @@ export function PhotoRegisterWizard({
 						)}
 						<p className="text-xs text-muted-foreground">
 							AIが写真からワインを読み取ります。
-							{photos.length > 0
-								? `この${photos.length}枚の解析で最大${requiredCredits}クレジット`
+							{activePhotos.length > 0
+								? `この${activePhotos.length}枚の解析で最大${requiredCredits}クレジット`
 								: `写真1枚で最大${creditsForPhotos(route, 1)}クレジット、以降1枚ごとに+${
 										creditsForPhotos(route, 2) - creditsForPhotos(route, 1)
 									}クレジット`}
@@ -975,6 +1323,12 @@ export function PhotoRegisterWizard({
 									summary.matchedExisting > 0) &&
 									")"}
 							</p>
+							{excludedAsRecorded > 0 && (
+								<p className="mt-1">
+									うち{excludedAsRecorded}
+									件は、同じ日にすでに記録済みのため登録の対象から外しています(チェックを入れると登録できます)。
+								</p>
+							)}
 							{summary.truncated && (
 								<p className="mt-1 text-destructive">
 									銘柄が多すぎて、すべてを読み取れなかった可能性があります。写真を分けて解析し直すと残りを登録できます。
@@ -993,6 +1347,7 @@ export function PhotoRegisterWizard({
 							// File が無いため（手元プレビューは空）。web 画像は URL 参照なので
 							// 従来どおり出る。
 							photoPreviews={photoPreviews}
+							alreadyRecordedLabel={recordedLabelFor(card)}
 							onChange={(patch) => updateCard(card.localId, patch)}
 							onChangeValues={(patch: Partial<DrunkWineFieldsValue>) =>
 								setCards(
@@ -1083,6 +1438,16 @@ export function PhotoRegisterWizard({
 					</div>
 				</div>
 			)}
+
+			<PhotoDateDialog
+				photo={photos.find((p) => p.localId === editingDatePhotoId) ?? null}
+				photoNumber={
+					photos.findIndex((p) => p.localId === editingDatePhotoId) + 1
+				}
+				fallbackDate={seenOn}
+				onChange={setPhotoDate}
+				onClose={() => setEditingDatePhotoId(null)}
+			/>
 
 			<InsufficientCreditsDialog
 				open={showInsufficient}
@@ -1183,5 +1548,81 @@ function ImportCompletionScreen({
 				</Button>
 			</div>
 		</div>
+	);
+}
+
+/**
+ * 写真1枚の日付を直すダイアログ(#712)。体験記録の日付はこの日付で決まる。
+ * 日付を消すと「日付なし」になり、撮影日欄の日付を使う。
+ */
+function PhotoDateDialog({
+	photo,
+	photoNumber,
+	fallbackDate,
+	onChange,
+	onClose,
+}: {
+	photo: { localId: string; takenOn: string | null; previewUrl: string } | null;
+	photoNumber: number;
+	/** 日付なしのときに使う撮影日欄の日付 */
+	fallbackDate: string;
+	onChange: (localId: string, takenOn: string | null) => void;
+	onClose: () => void;
+}) {
+	return (
+		<Dialog open={photo !== null} onOpenChange={(open) => !open && onClose()}>
+			<DialogContent>
+				<DialogHeader>
+					<DialogTitle>写真{photoNumber}の日付</DialogTitle>
+					<DialogDescription>
+						この写真に写っていたワインは、この日付で記録します。
+					</DialogDescription>
+				</DialogHeader>
+				{photo && (
+					<div className="flex items-start gap-3">
+						<img
+							src={photo.previewUrl}
+							alt={`写真${photoNumber}`}
+							className="h-20 w-20 shrink-0 rounded-md border border-border object-cover"
+							width={80}
+							height={80}
+						/>
+						<div className="flex flex-col gap-1.5">
+							<Label htmlFor="photo-date-input">日付</Label>
+							<Input
+								id="photo-date-input"
+								type="date"
+								value={photo.takenOn ?? ""}
+								onChange={(e) =>
+									onChange(photo.localId, e.target.value || null)
+								}
+								className="max-w-xs"
+							/>
+							<p className="text-xs text-muted-foreground">
+								{photo.takenOn
+									? "消すと撮影日欄の日付を使います。"
+									: `日付なし: 撮影日欄の日付${
+											fallbackDate ? `(${fallbackDate})` : ""
+										}を使います。`}
+							</p>
+						</div>
+					</div>
+				)}
+				<DialogFooter>
+					{photo?.takenOn && (
+						<Button
+							type="button"
+							variant="ghost"
+							onClick={() => onChange(photo.localId, null)}
+						>
+							日付を消す
+						</Button>
+					)}
+					<Button type="button" onClick={onClose}>
+						閉じる
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	);
 }

@@ -1,4 +1,5 @@
 import {
+	CalendarCheckIcon,
 	ChevronDownIcon,
 	ChevronUpIcon,
 	InfoIcon,
@@ -43,6 +44,11 @@ export interface ImportCandidateCardProps {
 	 * 入る——手元に File が無いため blob ではなくサーバ参照になる。
 	 */
 	photoPreviews: readonly string[];
+	/**
+	 * 「12/3(◯◯店)に記録済み」の文言(#706)。この銘柄に、登録する日と同じ日の
+	 * 体験記録が既にあるときだけ渡る。判定は呼び出し側(`alreadyRecordedForCard`)。
+	 */
+	alreadyRecordedLabel?: string;
 	/** 変更のあったキーだけを渡す。呼び出し側が state にマージする */
 	onChange: (patch: Partial<ImportCardState>) => void;
 	/** 銘柄の入力値の変更(既存一致の解除を伴うので専用の口にする) */
@@ -59,6 +65,7 @@ export interface ImportCandidateCardProps {
 export function ImportCandidateCard({
 	card,
 	photoPreviews,
+	alreadyRecordedLabel,
 	onChange,
 	onChangeValues,
 }: ImportCandidateCardProps) {
@@ -216,6 +223,14 @@ export function ImportCandidateCard({
 							<span className="rounded bg-muted px-1.5 py-0.5">
 								{WINE_STATUS_LABELS_JA[card.values.status]}
 							</span>
+							{alreadyRecordedLabel && (
+								// 既定で除外した理由。選択を外したカードは薄く表示されるので、
+								// なぜ外れているのかをここで読めるようにする(#706)。
+								<span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-800 dark:text-amber-300">
+									<CalendarCheckIcon className="size-3" aria-hidden />
+									{alreadyRecordedLabel}
+								</span>
+							)}
 							{card.existing && (
 								<span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-primary">
 									<LinkIcon className="size-3" aria-hidden />
