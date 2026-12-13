@@ -110,6 +110,14 @@ export default defineConfig({
 									namespace_id: "9003",
 									simple: { limit: 3, period: 10 },
 								},
+								RATE_LIMIT_MCP_READ: {
+									namespace_id: "9004",
+									simple: { limit: 3, period: 10 },
+								},
+								RATE_LIMIT_MCP_AI: {
+									namespace_id: "9005",
+									simple: { limit: 3, period: 10 },
+								},
 							},
 							bindings: {
 								// setup(test/apply-migrations.ts)で適用するマイグレーション本体
