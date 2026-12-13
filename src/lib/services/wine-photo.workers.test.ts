@@ -53,8 +53,9 @@ function backfillQuery(): string {
 	const migration = env.TEST_MIGRATIONS.find((m) => m.name.startsWith("0045_"));
 	if (!migration)
 		throw new Error("0045 migration not found in TEST_MIGRATIONS");
+	// vitest-plugin は SQL の先頭にあるコメント行も保持する。
 	const query = migration.queries.find((q) =>
-		q.trimStart().startsWith("INSERT OR IGNORE INTO `wine_photo`"),
+		/^\s*INSERT OR IGNORE INTO `wine_photo`/m.test(q),
 	);
 	if (!query) throw new Error("backfill query not found in 0045 migration");
 	return query;
