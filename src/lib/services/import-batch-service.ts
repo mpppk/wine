@@ -29,6 +29,12 @@ import {
 	thumbKeyForPhotoKey,
 } from "#/lib/drunk-wine/photo";
 import {
+	normalizePhotoBoxEntries,
+	type PhotoBox,
+	type PhotoBoxEntry,
+	photoBoxForIndex,
+} from "#/lib/drunk-wine/photo-box";
+import {
 	mergeStoredMarketPrices,
 	mergeStoredReferenceLinks,
 	normalizeStoredMarketPrices,
@@ -38,6 +44,11 @@ import type { WineStatus } from "#/lib/drunk-wine/status";
 import { BadRequestError, ConflictError, NotFoundError } from "#/lib/errors";
 import { fetchRemotePhoto } from "#/lib/images/remote-photo";
 import { imagePathForKey } from "#/lib/images/signed-url";
+import {
+	dateRangeOf,
+	type PlannedEncounter,
+	planItemEncounters,
+} from "#/lib/import-batch/photo-dates";
 import {
 	type BulkRegisterFromScanInput,
 	MAX_WEB_PHOTOS_PER_IMPORT,
@@ -89,6 +100,25 @@ export async function adoptImportBatchPhotoKeys(
 	return { adopted, dropped };
 }
 
+/**
+ * 体験記録に保存する枠(#693)。**番号が体験記録の対応写真に含まれる枠だけ**残す
+ * ——対応しない写真の枠は、どの写真に重ねるかの意味を持たない。1つも残らなければ
+ * null(列は NULL =「枠なし」)。
+ */
+function sightingPhotoBoxes(
+	sighting: BulkRegisterFromScanInput["items"][number]["sighting"],
+	planned: Pick<PlannedEncounter, "photoIndexes" | "photoIndex">,
+): PhotoBoxEntry[] | null {
+	if (!sighting?.photoBoxes?.length) return null;
+	// 日付ごとに分けた記録(#712)は、その記録の写真の枠だけを持つ
+	const indexes = new Set(planned.photoIndexes);
+	if (planned.photoIndex != null) indexes.add(planned.photoIndex);
+	const kept = normalizePhotoBoxEntries(sighting.photoBoxes).filter((entry) =>
+		indexes.has(entry.photoIndex),
+	);
+	return kept.length > 0 ? kept : null;
+}
+
 // ---- 一括登録(写真からのスキャン。Issue #358) -----------------------------
 // レストランのワインリスト・ショップの棚を撮った写真から抽出した複数銘柄を、
 // 1回の確定でまとめて登録する経路。場所(新規なら)・バッチ・銘柄・体験記録・
@@ -111,7 +141,10 @@ export interface BulkRegisterFromScanResult {
 	createdCount: number;
 	/** 既存エントリに体験記録だけを足した件数 */
 	matchedCount: number;
-	/** 作成した体験記録の件数(= items の件数) */
+	/**
+	 * 作成した体験記録の件数。銘柄が別の日の写真に写っていれば日付ごとに分ける
+	 * (#712)ので、items の件数より多いことがある
+	 */
 	encounterCount: number;
 	/** うち「飲んだ」指定で drank=1 になった件数 */
 	drankCount: number;
@@ -304,6 +337,7 @@ export async function bulkRegisterFromScan(
 
 	const affectedIds: string[] = [];
 	let createdCount = 0;
+	let encounterCount = 0;
 	let drankCount = 0;
 	for (const [index, item] of input.items.entries()) {
 		let drunkWineId: string;
@@ -399,29 +433,51 @@ export async function bulkRegisterFromScan(
 		}
 		affectedIds.push(drunkWineId);
 
-		// 項目ごとに体験記録を1件作る。「飲んだ」指定があれば drank=1、無ければ
-		// drank=0——旧2テーブル体制では2行だったものが、統合で1行になる。
-		// 日付は飲んだ日の指定があればそちら、無ければバッチ共通の見かけた日。
+		// 体験記録は、その銘柄が写っていた写真の日付ごとに1件(#712)。写真がすべて
+		// 同じ日付なら従来どおり1件で、写真ごとの日付が無い入力も一括の見かけた日の
+		// 1件になる。「飲んだ」指定は1件だけ drank=1 にし(一番新しい日付、または
+		// 飲んだ日と同じ日付の記録)、評価・メモもそこに付ける。売値は全件に写す。
+		// 同じ日に記録済みの日付(skipDates #706)は作らない。規則は planItemEncounters。
 		//
 		// **batchId を必ず付ける**(#393)。既存エントリに足した体験記録も
 		// 取り消しの対象にするための唯一の手掛かり。
-		statements.push(
-			db.insert(wineEncounter).values(
-				buildEncounterValues(userId, drunkWineId, {
-					drank: item.tasting != null,
-					occurredOn: item.tasting?.drankOn ?? input.seenOn,
-					rating: item.tasting?.rating,
-					price: item.sighting?.price,
-					memo: item.tasting?.memo ?? item.sighting?.memo,
-					placeId: placeId ?? undefined,
-					batchId,
-					photoIndex: item.sighting?.photoIndex,
-					photoIndexes: item.sighting?.photoIndexes,
+		const planned = planItemEncounters({
+			photoIndex: item.sighting?.photoIndex,
+			photoIndexes: item.sighting?.photoIndexes,
+			photoDates: input.photoDates,
+			fallbackDate: input.seenOn ?? null,
+			skipDates: item.skipDates,
+			drunk: item.tasting != null,
+			drankOn: item.tasting?.drankOn,
+		});
+		for (const encounter of planned) {
+			statements.push(
+				db.insert(wineEncounter).values({
+					...buildEncounterValues(userId, drunkWineId, {
+						drank: encounter.drank,
+						occurredOn: encounter.occurredOn ?? undefined,
+						rating: encounter.drank ? item.tasting?.rating : undefined,
+						price: item.sighting?.price,
+						memo: encounter.drank
+							? (item.tasting?.memo ?? item.sighting?.memo)
+							: item.sighting?.memo,
+						placeId: placeId ?? undefined,
+						batchId,
+						photoIndex: encounter.photoIndex,
+						// 写真の一覧を送ってこなかった項目(先頭1枚だけの旧形)は従来どおり
+						// photo_indexes を持たない
+						photoIndexes: item.sighting?.photoIndexes?.length
+							? encounter.photoIndexes
+							: undefined,
+					}),
+					// 写真ごとの枠(#693)。一括登録にしか無い属性なので、手動追加と共有する
+					// buildEncounterValues の入力には足さずここで載せる。
+					photoBoxes: sightingPhotoBoxes(item.sighting, encounter),
 				}),
-			),
-		);
-
-		if (item.tasting) drankCount += 1;
+			);
+			encounterCount += 1;
+			if (encounter.drank) drankCount += 1;
+		}
 	}
 
 	// 集計キャッシュは INSERT 群の後に積む(D1 の batch は順次実行なので、この
@@ -452,7 +508,7 @@ export async function bulkRegisterFromScan(
 		placeId,
 		createdCount,
 		matchedCount: input.items.length - createdCount,
-		encounterCount: input.items.length,
+		encounterCount,
 		drankCount,
 	};
 }
@@ -694,10 +750,19 @@ export interface ImportBatchSummary {
 	createdAt: number;
 	/** このバッチで新規作成されたエントリの件数 */
 	createdCount: number;
-	/** 既存エントリに体験記録を追加しただけの件数(encounterCount - createdCount) */
+	/**
+	 * 既存エントリに体験記録を追加しただけの件数(体験記録の付いた銘柄の数 -
+	 * createdCount)。1銘柄に日付ごとの記録が複数付く(#712)ので、体験記録の数からは
+	 * 引かない
+	 */
 	matchedCount: number;
-	/** 体験記録の総数(createdCount + matchedCount) */
+	/** 体験記録の総数。日付ごとに分けた記録(#712)は別に数える */
 	encounterCount: number;
+	/**
+	 * 体験記録の日付の範囲(#712)。別の日の写真が混ざっていれば from < to になる。
+	 * 日付のある記録が無ければ null
+	 */
+	encounterDateRange: { from: string; to: string } | null;
 	/**
 	 * 新規作成エントリのいずれかが登録後に編集されている(updatedAt が createdAt より
 	 * 1秒以上後。同一INSERT文内の誤差を編集扱いしないための閾値)。取り消すと編集内容も
@@ -760,12 +825,15 @@ export async function listImportBatches(
 			.where(
 				and(eq(drunkWine.userId, userId), inArray(drunkWine.batchId, ids)),
 			),
-		// 項目ごとに体験記録が1件ずつある(1行化した統合後は drank によらず
-		// 1項目=1行)ので、絞らず数えると items 件数と同じ値になる。
+		// 1銘柄に日付ごとの記録が複数付きうる(#712)ので、記録の数と銘柄の数を
+		// 分けて数える。日付の範囲も同じ集計で引く(履歴の「○日に見かけた」)。
 		db
 			.select({
 				batchId: wineEncounter.batchId,
 				encounterCount: sql<number>`count(*)`,
+				wineCount: sql<number>`count(distinct ${wineEncounter.drunkWineId})`,
+				firstOccurredOn: sql<string | null>`min(${wineEncounter.occurredOn})`,
+				lastOccurredOn: sql<string | null>`max(${wineEncounter.occurredOn})`,
 			})
 			.from(wineEncounter)
 			.where(
@@ -796,14 +864,16 @@ export async function listImportBatches(
 	const encounterByBatch = new Map(
 		encounterStats
 			.filter((r): r is typeof r & { batchId: string } => r.batchId != null)
-			.map((r) => [r.batchId, Number(r.encounterCount)]),
+			.map((r) => [r.batchId, r]),
 	);
 
 	return batches.map((b) => {
 		const created = createdByBatch.get(b.id);
 		const createdCount = created?.createdCount ?? 0;
 		const editedEntries = created?.editedEntries ?? [];
-		const encounterCount = encounterByBatch.get(b.id) ?? 0;
+		const encounters = encounterByBatch.get(b.id);
+		const encounterCount = Number(encounters?.encounterCount ?? 0);
+		const wineCount = Number(encounters?.wineCount ?? 0);
 		return {
 			id: b.id,
 			placeId: b.placeId,
@@ -813,10 +883,17 @@ export async function listImportBatches(
 			photoUrls: b.photoKeys.map(imagePathForKey),
 			createdAt: b.createdAt.getTime(),
 			createdCount,
-			matchedCount: Math.max(0, encounterCount - createdCount),
+			matchedCount: Math.max(0, wineCount - createdCount),
 			encounterCount,
 			hasEditedEntries: editedEntries.length > 0,
 			editedEntries,
+			encounterDateRange:
+				encounters?.firstOccurredOn && encounters.lastOccurredOn
+					? {
+							from: encounters.firstOccurredOn,
+							to: encounters.lastOccurredOn,
+						}
+					: null,
 		};
 	});
 }
@@ -876,14 +953,19 @@ interface ImportBatchDetailCreatedEntry {
 	photoUrls: string[];
 	thumbUrls: string[];
 	photoKinds: PhotoKind[];
+	/** 写真ごとに重ねる枠(photoUrls と同じ順・同じ長さ。#693) */
+	photoBoxes: (PhotoBox | null)[];
 	createdAt: number;
 	/**
 	 * 写真のキャッシュバスタ。バッチ後に写真を足し直すと R2 キーが同じでも
 	 * 中身が変わるため、バッチの時刻ではなくエントリの更新時刻を使う。
 	 */
 	updatedAt: number;
-	/** このバッチで付けた体験記録(場所・価格・写真)。銘柄1件に1件だけある */
-	sighting: {
+	/**
+	 * このバッチで付けた体験記録(場所・価格・写真)。日付の昇順。普通は1件だが、
+	 * 銘柄が別の日の写真に写っていれば日付ごとに複数ある(#712)
+	 */
+	sightings: {
 		drank: boolean;
 		rating: number | null;
 		placeName: string | null;
@@ -893,7 +975,9 @@ interface ImportBatchDetailCreatedEntry {
 		photoUrl: string | null;
 		/** そのワインが写っていた写真の相対URLの一覧(#574) */
 		photoUrls: string[];
-	} | null;
+		/** 写真ごとの、その銘柄があった枠(photoUrls と同じ順。#693) */
+		photoBoxes: (PhotoBox | null)[];
+	}[];
 }
 
 /** バッチ詳細の既存追加ぶん1件(体験記録)。銘柄は作らず、足した記録だけ出す。 */
@@ -911,6 +995,8 @@ interface ImportBatchDetailMatchedSighting {
 	photoUrl: string | null;
 	/** そのワインが写っていた写真の相対URLの一覧(#574) */
 	photoUrls: string[];
+	/** 写真ごとの、その銘柄があった枠(photoUrls と同じ順。#693) */
+	photoBoxes: (PhotoBox | null)[];
 	photoIndex: number | null;
 }
 
@@ -919,6 +1005,8 @@ export interface ImportBatchDetail {
 	id: string;
 	placeName: string | null;
 	seenOn: string | null;
+	/** 体験記録の日付の範囲(#712)。日付のある記録が無ければ null */
+	encounterDateRange: { from: string; to: string } | null;
 	/** バッチ写真の相対URL(撮影順 = 目撃記録の photoIndex が指す順) */
 	photoUrls: string[];
 	createdAt: number;
@@ -929,7 +1017,7 @@ export interface ImportBatchDetail {
 function toBatchDetailEntry(
 	row: typeof drunkWine.$inferSelect,
 	photos: EntryPhoto[],
-): Omit<ImportBatchDetailCreatedEntry, "sighting"> {
+): Omit<ImportBatchDetailCreatedEntry, "sightings"> {
 	// 読み取りの正本は子テーブル。resolveEntryPhotos が旧列フォールバックも吸収する
 	// (drunk-wine-service.ts の toEntry と同じ)。
 	const entryPhotos = resolveEntryPhotos(row, photos);
@@ -945,6 +1033,7 @@ function toBatchDetailEntry(
 			imagePathForKey(thumbKeyForPhotoKey(key)),
 		),
 		photoKinds: entryPhotos.kinds,
+		photoBoxes: entryPhotos.boxes,
 		createdAt: row.createdAt.getTime(),
 		updatedAt: row.updatedAt.getTime(),
 	};
@@ -977,8 +1066,7 @@ export async function getImportBatchDetail(
 		.from(drunkWine)
 		.where(and(eq(drunkWine.batchId, batchId), eq(drunkWine.userId, userId)))
 		.orderBy(desc(drunkWine.createdAt));
-	// 項目ごとに体験記録が1件ずつある(1行化した統合後は drank によらず
-	// 1項目=1行)ので、絞らずに拾う。
+	// 体験記録は drank によらず拾う。1銘柄に日付ごとの記録が複数ありうる(#712)。
 	const sightingRows = await db
 		.select({
 			...getTableColumns(wineEncounter),
@@ -1004,24 +1092,17 @@ export async function getImportBatchDetail(
 	const createdIds = new Set(entryRows.map((row) => row.id));
 	// 詳細の銘柄写真は子テーブルから引く(toBatchDetailEntry が旧列へ退避する)。
 	const photoMap = await listEntryPhotosBulk(userId, [...createdIds]);
-	const sightingByEntry = new Map<
+	const sightingsByEntry = new Map<
 		string,
-		{
-			drank: boolean;
-			rating: number | null;
-			placeName: string | null;
-			seenOn: string | null;
-			price: number | null;
-			memo: string | null;
-			photoUrl: string | null;
-			photoUrls: string[];
-		}
+		ImportBatchDetailCreatedEntry["sightings"]
 	>();
 	const matchedSightings: ImportBatchDetailMatchedSighting[] = [];
 	for (const row of sightingRows) {
 		const sighting = toSightingEntry(row);
 		if (createdIds.has(row.drunkWineId)) {
-			sightingByEntry.set(row.drunkWineId, {
+			const list = sightingsByEntry.get(row.drunkWineId) ?? [];
+			sightingsByEntry.set(row.drunkWineId, list);
+			list.push({
 				drank: row.drank,
 				rating: row.rating,
 				placeName: sighting.placeName,
@@ -1030,6 +1111,7 @@ export async function getImportBatchDetail(
 				memo: sighting.memo,
 				photoUrl: sighting.photoUrl,
 				photoUrls: sighting.photoUrls,
+				photoBoxes: sighting.photoBoxes,
 			});
 		} else {
 			matchedSightings.push({
@@ -1044,6 +1126,7 @@ export async function getImportBatchDetail(
 				memo: sighting.memo,
 				photoUrl: sighting.photoUrl,
 				photoUrls: sighting.photoUrls,
+				photoBoxes: sighting.photoBoxes,
 				photoIndex: sighting.photoIndex,
 			});
 		}
@@ -1053,11 +1136,15 @@ export async function getImportBatchDetail(
 		id: batchRow.batch.id,
 		placeName: batchRow.placeName,
 		seenOn: batchRow.batch.seenOn,
+		encounterDateRange: dateRangeOf(sightingRows.map((row) => row.occurredOn)),
 		photoUrls: batchRow.batch.photoKeys.map(imagePathForKey),
 		createdAt: batchRow.batch.createdAt.getTime(),
 		createdEntries: entryRows.map((row) => ({
 			...toBatchDetailEntry(row, photoMap.get(row.id) ?? []),
-			sighting: sightingByEntry.get(row.id) ?? null,
+			// 日付の昇順(日付不明は先頭)。日付ごとに分けた記録(#712)を時系列で出す
+			sightings: (sightingsByEntry.get(row.id) ?? []).sort((x, y) =>
+				(x.seenOn ?? "").localeCompare(y.seenOn ?? ""),
+			),
 		})),
 		matchedSightings,
 	};
@@ -1254,6 +1341,7 @@ async function adoptBatchPhotosForWines(
 				photoKeys: drunkWine.photoKeys,
 				photoIndex: wineEncounter.photoIndex,
 				photoIndexes: wineEncounter.photoIndexes,
+				photoBoxes: wineEncounter.photoBoxes,
 			})
 			.from(drunkWine)
 			.innerJoin(
@@ -1300,13 +1388,25 @@ async function adoptBatchPhotosForWines(
 				continue;
 			// 対応写真のすべてを、エントリの上限まで複製する(#574)。範囲外の番号は
 			// 指す先が無いので落とす(読み取りの `toEncounterEntry` と同じ扱い)。
-			const sourceKeys = encounterPhotoIndexes(row)
-				.map((index) => batchPhotoKeys[index])
-				.filter((key): key is string => !!key)
+			// 枠(#693)は写真番号で引く。複製先の写真1枚ごとに、その写真の中の枠を写す
+			// (無ければ枠なし = 従来どおりの全体写真)。
+			const boxes = normalizePhotoBoxEntries(
+				row.photoBoxes,
+				batchPhotoKeys.length,
+			);
+			const sources = encounterPhotoIndexes(row)
+				.map((index) => ({
+					key: batchPhotoKeys[index],
+					box: photoBoxForIndex(boxes, index),
+				}))
+				.filter(
+					(source): source is { key: string; box: PhotoBox | null } =>
+						!!source.key,
+				)
 				.slice(0, MAX_PHOTOS_PER_ENTRY);
-			if (sourceKeys.length === 0) continue;
-			const newKeys: string[] = [];
-			for (const sourceKey of sourceKeys) {
+			if (sources.length === 0) continue;
+			const newPhotos: { key: string; box: PhotoBox | null }[] = [];
+			for (const { key: sourceKey, box } of sources) {
 				const source = await readSource(sourceKey);
 				if (!source) continue;
 				// **参照ではなく複製**を持たせる(理由はこの関数の JSDoc)。
@@ -1320,17 +1420,23 @@ async function adoptBatchPhotosForWines(
 					httpMetadata: { contentType: source.contentType },
 				});
 				putKeys.push(key);
-				newKeys.push(key);
+				newPhotos.push({ key, box });
 			}
-			if (newKeys.length === 0) continue;
+			if (newPhotos.length === 0) continue;
+			const newKeys = newPhotos.map((photo) => photo.key);
 			updates.push(
 				// 子テーブルへの二重化(#645)。同じ batch なので D1 全失敗時は
 				// R2 の複製ごと巻き戻る(下の catch が putKeys を掃除する)。
+				// 枠(#693)は子テーブルにだけ持つ(旧列は移行のフォールバック専用)。
 				db.insert(winePhoto).values(
 					buildWinePhotoValues(
 						userId,
 						row.id,
-						newKeys.map((key) => ({ key, kind: "bottle" as PhotoKind })),
+						newPhotos.map((photo) => ({
+							key: photo.key,
+							kind: "bottle" as PhotoKind,
+							box: photo.box,
+						})),
 					),
 				),
 				db

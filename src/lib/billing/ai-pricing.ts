@@ -87,10 +87,11 @@ export const AI_MODEL_PRICING: Record<string, ModelPricing> = {
 	},
 	// OpenAI ネイティブ検索の回数課金も $10/1000回で同額。
 	// キャッシュは「cached input」の割引のみで、書き込み側の課金は無い。
-	"openai/gpt-5.6-luna": {
-		inputUsdPerMTok: 0.2,
-		outputUsdPerMTok: 1.2,
-		cacheReadUsdPerMTok: 0.02,
+	// GPT-6 Luna の単価は 2026-10-18 確認。旧 GPT-5.6 Luna($0.2/$1.2)から置き換えた。
+	"openai/gpt-6-luna": {
+		inputUsdPerMTok: 0.1,
+		outputUsdPerMTok: 0.5,
+		cacheReadUsdPerMTok: 0.01,
 	},
 	"google/gemma-4-26b-a4b-it": {
 		inputUsdPerMTok: 0.09,
@@ -100,6 +101,16 @@ export const AI_MODEL_PRICING: Record<string, ModelPricing> = {
 	"meta-llama/llama-4-scout": {
 		inputUsdPerMTok: 0.1,
 		outputUsdPerMTok: 0.3,
+	},
+	/**
+	 * TypeSafe の決定モデル(一括抽出の銘柄の位置。#693)。**出力は無料**で、
+	 * 入力だけが課金される(2026-10-16 時点)。実際の請求は応答の `usage.cost` にも
+	 * 出るが、他の経路と同じくトークン×単価で計上する(見積と確定を同じ式に揃える)。
+	 * @see https://openrouter.ai/blog/insights/what-is-jev/
+	 */
+	"typesafe/jev-1.14": {
+		inputUsdPerMTok: 0.042,
+		outputUsdPerMTok: 0,
 	},
 
 	// ---- 直接接続時代の ID(履歴読み用。書き換えない) ----

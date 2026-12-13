@@ -1,10 +1,12 @@
 import {
+	CalendarCheckIcon,
 	ChevronDownIcon,
 	ChevronUpIcon,
 	InfoIcon,
 	LinkIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { BoxedPhoto } from "#/components/cellar/BoxedPhoto";
 import { DrunkWineFields } from "#/components/cellar/DrunkWineFields";
 import type {
 	DrunkWineFieldsValue,
@@ -14,6 +16,7 @@ import type { ImportCardState } from "#/components/cellar/import-candidates";
 import {
 	dialogIndexForDisplayPhoto,
 	displayPhotoForImportCard,
+	photoBoxesForDialogEdit,
 	photosForImportCardDialog,
 	primarySelectionForDialogIndex,
 } from "#/components/cellar/import-candidates";
@@ -41,6 +44,11 @@ export interface ImportCandidateCardProps {
 	 * 入る——手元に File が無いため blob ではなくサーバ参照になる。
 	 */
 	photoPreviews: readonly string[];
+	/**
+	 * 「12/3(◯◯店)に記録済み」の文言(#706)。この銘柄に、登録する日と同じ日の
+	 * 体験記録が既にあるときだけ渡る。判定は呼び出し側(`alreadyRecordedForCard`)。
+	 */
+	alreadyRecordedLabel?: string;
 	/** 変更のあったキーだけを渡す。呼び出し側が state にマージする */
 	onChange: (patch: Partial<ImportCardState>) => void;
 	/** 銘柄の入力値の変更(既存一致の解除を伴うので専用の口にする) */
@@ -57,6 +65,7 @@ export interface ImportCandidateCardProps {
 export function ImportCandidateCard({
 	card,
 	photoPreviews,
+	alreadyRecordedLabel,
 	onChange,
 	onChangeValues,
 }: ImportCandidateCardProps) {
@@ -116,13 +125,17 @@ export function ImportCandidateCard({
 								aria-label={thumbnailLabel}
 								className="relative size-16 shrink-0 overflow-hidden rounded-md border border-border transition-opacity hover:opacity-80"
 							>
-								<img
+								{/* 写真の中のこの銘柄の枠(#693)があれば枠へ寄せて見せる */}
+								<BoxedPhoto
 									src={displayPhoto.src}
 									alt=""
-									className="size-full object-cover"
+									box={displayPhoto.box}
+									variant="tile"
+									className="size-full"
 									loading="lazy"
-									decoding="async"
-									{...(showWebPhoto ? { referrerPolicy: "no-referrer" } : {})}
+									{...(showWebPhoto
+										? { referrerPolicy: "no-referrer" as const }
+										: {})}
 								/>
 								{showWebPhoto && <WebPhotoBadge variant="overlay" />}
 							</button>
@@ -131,7 +144,22 @@ export function ImportCandidateCard({
 									photos={dialogPhotos.map((photo) => ({
 										src: photo.src,
 										alt: `${title}の写真${photo.isWebPhoto ? "(WEB画像)" : ""}`,
+										box: photo.box,
+										// 枠を持てるのは手元のバッチ写真だけ(web 画像は複製しない)
+										boxEditable: !photo.isWebPhoto,
 									}))}
+									// 枠の手直し(#693)。移動・リサイズ・削除・新規作成ができる。
+									boxEdit={{
+										onChange: (dialogIndex, box) => {
+											const photoBoxes = photoBoxesForDialogEdit(
+												card,
+												photoPreviews,
+												dialogIndex,
+												box,
+											);
+											if (photoBoxes) onChange({ photoBoxes });
+										},
+									}}
 									openIndex={lightboxIndex}
 									onOpenChange={setLightboxIndex}
 									title={`${title}の写真`}
@@ -195,6 +223,14 @@ export function ImportCandidateCard({
 							<span className="rounded bg-muted px-1.5 py-0.5">
 								{WINE_STATUS_LABELS_JA[card.values.status]}
 							</span>
+							{alreadyRecordedLabel && (
+								// 既定で除外した理由。選択を外したカードは薄く表示されるので、
+								// なぜ外れているのかをここで読めるようにする(#706)。
+								<span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-800 dark:text-amber-300">
+									<CalendarCheckIcon className="size-3" aria-hidden />
+									{alreadyRecordedLabel}
+								</span>
+							)}
 							{card.existing && (
 								<span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-primary">
 									<LinkIcon className="size-3" aria-hidden />

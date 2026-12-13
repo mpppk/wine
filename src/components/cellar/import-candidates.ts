@@ -10,7 +10,25 @@ import type {
 	PhotoKind,
 	WineListCandidate,
 } from "#/lib/ai/wine-list-extraction";
+import {
+	alreadyRecordedLabel,
+	type EncounterDay,
+	type EncounterDaysByWine,
+	findSameDayEncounter,
+	formatShortCalendarDate,
+} from "#/lib/drunk-wine/already-recorded";
+import {
+	normalizePhotoBoxEntries,
+	type PhotoBox,
+	type PhotoBoxEntry,
+	photoBoxForIndex,
+	setPhotoBoxForIndex,
+} from "#/lib/drunk-wine/photo-box";
 import type { WineStatus } from "#/lib/drunk-wine/status";
+import {
+	encounterDatesForPhotos,
+	type PhotoDates,
+} from "#/lib/import-batch/photo-dates";
 import type { BulkRegisterFromScanInput } from "#/lib/import-batch/schema";
 
 // 一括登録のレビュー画面(/cellar/import の Step 2)の状態と送信ペイロードの変換。
@@ -64,6 +82,12 @@ export interface ImportCardState {
 	/** 既存セラーの同一銘柄。ある場合は新規作成せず目撃記録だけを足す */
 	existing?: WineListCandidate["existing"];
 	/**
+	 * 写真ごとの、この銘柄があった枠(#693)。解析が Jev で求めた値で始まり、
+	 * タップダイアログの枠エディタで直せる。登録時に目撃記録へ送る(銘柄写真の
+	 * 複製がここから枠を写す)。
+	 */
+	photoBoxes: PhotoBoxEntry[];
+	/**
 	 * タップダイアログで選んだ「代表画像」の上書き。未指定なら自動選択
 	 * (`displayPhotoForImportCard` の既存規則)。**表示専用**で、登録ペイロード
 	 * (`buildBulkRegisterInput` の目撃写真番号)には影響しない——「選択すると
@@ -71,6 +95,13 @@ export interface ImportCardState {
 	 * 組み立ては変えない。
 	 */
 	primaryPhoto?: PrimaryPhotoSelection;
+	/**
+	 * 「同じ日に記録済み」で**自動的に**選択を外したか(#706)。利用者がチェックを
+	 * 触ったら false になる(`patchImportCard`)。undefined は誰も触っていない状態。撮影日を変えて記録済みでなくなったとき、
+	 * 自動で外したカードだけを選択に戻すための印——利用者が自分で外したカードまで
+	 * 勝手に戻さない。
+	 */
+	autoDeselected?: boolean;
 }
 
 /**
@@ -152,6 +183,8 @@ export function buildImportCards(
 		// 1箇所。ここで有無判定を書き直すと表示と登録で食い違う)。
 		photoKind: candidate.photoKind,
 		existing: candidate.existing,
+		// 枠(#693)はジョブ結果の JSON から来るので、形を信用せず正規化してから持つ。
+		photoBoxes: normalizePhotoBoxEntries(candidate.photoBoxes),
 	}));
 }
 
@@ -175,6 +208,8 @@ export interface ImportCardDisplayPhoto {
 	src: string;
 	/** WEB由来なら overlay を出す(IMPL-4) */
 	isWebPhoto: boolean;
+	/** 写真の中のこの銘柄の枠(#693)。web 画像・枠の無い写真は null */
+	box: PhotoBox | null;
 }
 
 /**
@@ -200,6 +235,7 @@ export function displayPhotoForImportCard(
 		| "photoIndexes"
 		| "existing"
 		| "primaryPhoto"
+		| "photoBoxes"
 	>,
 	photoPreviews: readonly string[],
 ): ImportCardDisplayPhoto | null {
@@ -207,11 +243,12 @@ export function displayPhotoForImportCard(
 	if (!selection) return null;
 	if (selection.kind === "web") {
 		// resolve が web を返すのは取り込めるカードだけなので imageUrl はある
-		return { src: card.imageUrl as string, isWebPhoto: true };
+		return { src: card.imageUrl as string, isWebPhoto: true, box: null };
 	}
 	return {
 		src: photoPreviews[selection.previewIndex] as string,
 		isWebPhoto: false,
+		box: photoBoxForIndex(card.photoBoxes, selection.previewIndex),
 	};
 }
 
@@ -263,6 +300,8 @@ export interface ImportCardDialogPhoto {
 	isWebPhoto: boolean;
 	/** この写真を代表に選んだときにカードへ載せる値 */
 	selection: PrimaryPhotoSelection;
+	/** 写真の中のこの銘柄の枠(#693)。web 画像・枠の無い写真は null */
+	box: PhotoBox | null;
 }
 
 /**
@@ -275,7 +314,12 @@ export interface ImportCardDialogPhoto {
 export function photosForImportCardDialog(
 	card: Pick<
 		ImportCardState,
-		"photoKind" | "imageUrl" | "bottlePhotoIndex" | "photoIndexes" | "existing"
+		| "photoKind"
+		| "imageUrl"
+		| "bottlePhotoIndex"
+		| "photoIndexes"
+		| "existing"
+		| "photoBoxes"
 	>,
 	photoPreviews: readonly string[],
 ): ImportCardDialogPhoto[] {
@@ -285,6 +329,7 @@ export function photosForImportCardDialog(
 			src: card.imageUrl,
 			isWebPhoto: true,
 			selection: { kind: "web" },
+			box: null,
 		});
 	}
 	const seen = new Set<number>();
@@ -297,6 +342,7 @@ export function photosForImportCardDialog(
 				src,
 				isWebPhoto: false,
 				selection: { kind: "preview", previewIndex },
+				box: photoBoxForIndex(card.photoBoxes, previewIndex),
 			});
 		}
 	};
@@ -321,6 +367,7 @@ export function dialogIndexForDisplayPhoto(
 		| "photoIndexes"
 		| "existing"
 		| "primaryPhoto"
+		| "photoBoxes"
 	>,
 	photoPreviews: readonly string[],
 ): number {
@@ -344,7 +391,12 @@ export function dialogIndexForDisplayPhoto(
 export function primarySelectionForDialogIndex(
 	card: Pick<
 		ImportCardState,
-		"photoKind" | "imageUrl" | "bottlePhotoIndex" | "photoIndexes" | "existing"
+		| "photoKind"
+		| "imageUrl"
+		| "bottlePhotoIndex"
+		| "photoIndexes"
+		| "existing"
+		| "photoBoxes"
 	>,
 	photoPreviews: readonly string[],
 	dialogIndex: number,
@@ -356,12 +408,156 @@ export function primarySelectionForDialogIndex(
 }
 
 /**
+ * ダイアログの位置の写真の枠を差し替えた `photoBoxes` を返す(#693)。web 画像・
+ * 一覧に無い位置は枠を持てないので null(呼び出し側は無視する)。
+ */
+export function photoBoxesForDialogEdit(
+	card: Pick<
+		ImportCardState,
+		| "photoKind"
+		| "imageUrl"
+		| "bottlePhotoIndex"
+		| "photoIndexes"
+		| "existing"
+		| "photoBoxes"
+	>,
+	photoPreviews: readonly string[],
+	dialogIndex: number,
+	box: PhotoBox | null,
+): PhotoBoxEntry[] | null {
+	const selection = primarySelectionForDialogIndex(
+		card,
+		photoPreviews,
+		dialogIndex,
+	);
+	if (selection?.kind !== "preview") return null;
+	return setPhotoBoxForIndex(card.photoBoxes, selection.previewIndex, box);
+}
+
+/**
  * 既存一致を外す(新規作成に切り替える)。ユーザが銘柄の内容を編集したときに使う:
  * 「既存の『シャブリ 2020』に目撃を追加」と表示したまま名前を書き換えられると、
  * 画面の表示と実際に起きること(既存エントリは変更されない)が食い違う。
  */
 export function detachExisting(card: ImportCardState): ImportCardState {
 	return card.existing ? { ...card, existing: undefined } : card;
+}
+
+/**
+ * カードへの変更を当てる。**選択を利用者が触ったら自動除外の印を外す**(#706)——
+ * 以後は撮影日を変えても、利用者の選んだ状態を上書きしない。
+ */
+export function patchImportCard(
+	card: ImportCardState,
+	patch: Partial<ImportCardState>,
+): ImportCardState {
+	return {
+		...card,
+		...patch,
+		...("selected" in patch ? { autoDeselected: false } : {}),
+	};
+}
+
+/** カードの銘柄について、作る体験記録の日付と、そのうち記録済みのもの(#706 / #712)。 */
+export interface CardRecordedDays {
+	/** このカードで作る体験記録の日付(昇順)。写真ごとの日付から決まる */
+	dates: string[];
+	/** そのうち同じ日に記録済みの日付と、その既存の記録(`dates` の順) */
+	recorded: EncounterDay[];
+}
+
+/**
+ * このカードの銘柄が、登録する日にもう記録済みか(#706)。既存一致のない(新規作成に
+ * なる)カード・記録済みの日付が1つも無いカードは null。
+ *
+ * 登録する日は1つとは限らない(#712): 銘柄が別の日の写真に写っていれば日付ごとに
+ * 記録を作るので、その日付それぞれで判定する。日付の決め方はサーバの分割と同じ
+ * `encounterDatesForPhotos`、同じ日の判定は `findSameDayEncounter` に寄せる。
+ */
+export function recordedDaysForCard(
+	card: ImportCardState,
+	daysByWine: EncounterDaysByWine,
+	seenOn: string | null,
+	photoDates?: PhotoDates,
+): CardRecordedDays | null {
+	if (!card.existing) return null;
+	const days = daysByWine[card.existing.id];
+	const dates = encounterDatesForPhotos(
+		registrationPhotoIndexes(card),
+		photoDates,
+		seenOn,
+	);
+	const recorded = dates.flatMap((date) => {
+		const day = findSameDayEncounter(days, date);
+		return day ? [day] : [];
+	});
+	return recorded.length > 0 ? { dates, recorded } : null;
+}
+
+/** 作る記録の日付がすべて記録済みか(= カードごと外す対象)。 */
+export function isFullyRecorded(recorded: CardRecordedDays | null): boolean {
+	return (
+		recorded !== null && recorded.recorded.length === recorded.dates.length
+	);
+}
+
+/**
+ * 「12/3(◯◯店)に記録済み」の文言(#706)。一部の日付だけ記録済みなら、残りの日付の
+ * 記録だけを足すことも添える(#712)。`today` はテスト用の差し替え口。
+ */
+export function recordedDaysLabel(
+	recorded: CardRecordedDays,
+	today: string,
+): string {
+	const label = recorded.recorded
+		.map((day) => alreadyRecordedLabel(day, today))
+		.join("・");
+	if (isFullyRecorded(recorded)) return label;
+	const recordedDates = new Set(recorded.recorded.map((d) => d.occurredOn));
+	const rest = recorded.dates
+		.filter((date) => !recordedDates.has(date))
+		.map((date) => formatShortCalendarDate(date, today))
+		.join("・");
+	return `${label}。${rest}の記録だけ追加します`;
+}
+
+/**
+ * 「同じ日に記録済み」のカードを既定で選択から外す(#706)。体験記録の日付が
+ * 届いたとき・撮影日が変わったときに呼ぶ。
+ *
+ * - 記録済みで選択中のカード → 外して `autoDeselected` の印を付ける
+ * - 自動で外したが記録済みでなくなったカード(撮影日を変えた・銘柄を編集して
+ *   既存一致が外れた) → 選択に戻す
+ * - 利用者が自分で選んだ/外したカード(印なし) → 触らない
+ *
+ * 変化が無ければ同じ配列を返す(effect からの setState で再描画を回さないため)。
+ */
+export function applyAlreadyRecordedDefaults(
+	cards: ImportCardState[],
+	daysByWine: EncounterDaysByWine,
+	seenOn: string | null,
+	photoDates?: PhotoDates,
+): ImportCardState[] {
+	let changed = false;
+	const next = cards.map((card) => {
+		// カードごと外すのは**作る記録の日付がすべて記録済み**のときだけ(#712)。
+		// 一部だけなら選択は残し、記録済みの日付の記録だけを作らない(skipDates)。
+		const recorded = isFullyRecorded(
+			recordedDaysForCard(card, daysByWine, seenOn, photoDates),
+		);
+		// 印は3値: undefined = 誰も触っていない / true = 自動で外した /
+		// false = 利用者が選択を触った(以後は利用者の判断を優先して触らない)。
+		if (recorded && card.selected && card.autoDeselected === undefined) {
+			changed = true;
+			return { ...card, selected: false, autoDeselected: true };
+		}
+		if (!recorded && card.autoDeselected) {
+			changed = true;
+			return { ...card, selected: true, autoDeselected: undefined };
+		}
+		return card;
+	});
+	return changed ? next : cards;
 }
 
 /** レビュー画面のサマリ。 */
@@ -432,6 +628,36 @@ export interface ImportBatchMeta {
 	seenOn?: string;
 	/** 後段でアップロードする写真の枚数 */
 	photoCount: number;
+	/**
+	 * 写真ごとの日付(#712)。`photoCount` と同じ長さで、日付の無い写真は null。
+	 * 体験記録の日付をその銘柄が写っていた写真の日付で決めるのに使う。
+	 */
+	photoDates?: PhotoDates;
+	/**
+	 * 既存の銘柄の体験記録の日付(#706)。一部の日付だけ記録済みのカードは、
+	 * その日付の記録を作らない(`skipDates`)。未指定なら除かない。
+	 */
+	encounterDays?: EncounterDaysByWine;
+}
+
+/**
+ * カードで作らない記録の日付(#706 / #712)。**一部の日付だけ**記録済みなら、その
+ * 日付を除く。すべて記録済みのカードは既定で選択から外れているので、それでも
+ * 選ばれているなら利用者が登録すると決めたもの——除かずに全部作る。
+ */
+function skipDatesForCard(
+	card: ImportCardState,
+	meta: ImportBatchMeta,
+): string[] {
+	if (!meta.encounterDays) return [];
+	const recorded = recordedDaysForCard(
+		card,
+		meta.encounterDays,
+		meta.seenOn ?? null,
+		meta.photoDates,
+	);
+	if (!recorded || isFullyRecorded(recorded)) return [];
+	return recorded.recorded.map((day) => day.occurredOn);
 }
 
 /**
@@ -444,6 +670,8 @@ export interface ImportBatchMeta {
  * 同じ銘柄が複数の写真に写っていても「その店で1回出会った」であって複数回の
  * 体験ではないため、写真ごとに体験記録を作ると encounterCount(何回出会ったか)が
  * 写真の枚数に引きずられて意味を失う——記録は1件のまま、参照する写真だけを複数にする。
+ * ただし**写真の日付が違えば**サーバが日付ごとに記録を分ける(#712。実際に別の日に
+ * 出会っている)。そのための写真ごとの日付(`meta.photoDates`)もここで載せる。
  */
 export function buildBulkRegisterInput(
 	cards: ImportCardState[],
@@ -460,9 +688,14 @@ export function buildBulkRegisterInput(
 			// 先頭1枚の後方互換として残す(デプロイ窓の旧コードが読む)。
 			const photoIndexes = registrationPhotoIndexes(card);
 			const photoIndex = card.bottlePhotoIndex ?? card.photoIndexes[0];
+			// 枠(#693)は目撃記録が参照する写真の分だけ送る(サーバも同じ条件で落とす)。
+			const photoBoxes = card.photoBoxes.filter((entry) =>
+				photoIndexes.includes(entry.photoIndex),
+			);
 			const sighting = {
 				...(photoIndex != null ? { photoIndex } : {}),
 				...(photoIndexes.length > 0 ? { photoIndexes } : {}),
+				...(photoBoxes.length > 0 ? { photoBoxes } : {}),
 				...(sightingPrice != null ? { price: sightingPrice } : {}),
 			};
 			const tasting = card.drunk ? buildTastingInput(card.tasting) : undefined;
@@ -482,7 +715,12 @@ export function buildBulkRegisterInput(
 			if (card.existing) {
 				// 既存エントリには web 写真を送らない(#473)。そのエントリの写真は
 				// ユーザのもので、目撃記録を足すだけの操作が差し替えてよいものではない。
-				return { existingId: card.existing.id, ...base };
+				const skipDates = skipDatesForCard(card, meta);
+				return {
+					existingId: card.existing.id,
+					...base,
+					...(skipDates.length > 0 ? { skipDates } : {}),
+				};
 			}
 			// 銘柄の入力値はフォームの送信規約の SSOT を通す。
 			const wine = buildCreateInput(toFormState(card.values));
@@ -508,6 +746,13 @@ export function buildBulkRegisterInput(
 			: {}),
 		...(meta.seenOn ? { seenOn: meta.seenOn } : {}),
 		photoCount: meta.photoCount,
+		// 長さの合わない配列はどの写真の日付か分からないので送らない(サーバも弾く)。
+		// 1枚も日付が無ければ送らない(= 全銘柄が seenOn。従来どおり)
+		...(meta.photoDates &&
+		meta.photoDates.length === meta.photoCount &&
+		meta.photoDates.some((d) => d)
+			? { photoDates: [...meta.photoDates] }
+			: {}),
 		items,
 	};
 }

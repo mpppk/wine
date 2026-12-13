@@ -102,6 +102,7 @@ describe("sanitizeAvatarImage", () => {
 
 		expect(parseExifFromBytes(result)).toEqual({
 			takenOn: null,
+			takenAt: null,
 			gps: null,
 		});
 	});
