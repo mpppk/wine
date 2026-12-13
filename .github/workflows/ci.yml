@@ -121,9 +121,6 @@ jobs:
       #  - miniflare>undici 7.30.1: wrangler/vite-plugin 配下の miniflare 4.x が
       #    7.28.0 にピン留めしているため。miniflare 配下のみに絞り、jsdom の
       #    undici 8.x には触れない。miniflare 5.x(7.29.0 ピン)も同じ override で上がる。
-      #  - @cloudflare/vitest-pool-workers>zod 4.6.7: vitest-pool-workers 0.22 が
-      #    zod 4.4.3 にピン留めしており(GHSA-mrhx-c7xc-m3w5)、0.23 は wrangler との
-      #    ペア更新(#690)待ちのため。テスト基盤専用の dev 依存で、他の依存と同版に揃える。
       # 親パッケージ側が修正版を取り込んだら override は外すこと(古い pin が残り続ける)。
       # 目安: Renovate の親更新PR(mapshaper / miniflare 系)の際に `bun audit` で確認する。
       # 範囲内で解消できるものは `bun audit fix` で上げる。新規の high advisory は
