@@ -30,7 +30,7 @@ const getNextQuestionsInput = z.object({
 
 export const getNextQuestions = createServerFn({ method: "GET" })
 	.middleware([optionalAuthMiddleware])
-	.inputValidator(getNextQuestionsInput)
+	.validator(getNextQuestionsInput)
 	.handler(({ data, context }) =>
 		quizService.getNextQuestions(context.user?.id ?? null, data),
 	);
@@ -42,7 +42,7 @@ const recordAnswerInput = z.object({
 
 export const recordAnswer = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(recordAnswerInput)
+	.validator(recordAnswerInput)
 	.handler(({ data, context }) =>
 		quizService.recordAnswer(context.user.id, data),
 	);
@@ -58,7 +58,7 @@ const revertAnswerInput = z.object({
 
 export const revertAnswer = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(revertAnswerInput)
+	.validator(revertAnswerInput)
 	.handler(({ data, context }) =>
 		quizService.revertAnswer(context.user.id, data),
 	);
@@ -73,7 +73,7 @@ const getAopProgressInput = z.object({ regionId: REGION_ID_SCHEMA });
 // total は静的データ由来なので未ログインでも返せる(solved=0)。認証は任意。
 export const getAopProgress = createServerFn({ method: "GET" })
 	.middleware([optionalAuthMiddleware])
-	.inputValidator(getAopProgressInput)
+	.validator(getAopProgressInput)
 	.handler(({ data, context }) =>
 		quizService.getAopSolvedProgress(context.user?.id ?? null, data.regionId),
 	);

@@ -20,7 +20,7 @@ export const listPlaces = createServerFn({ method: "GET" })
  */
 export const bulkRegisterFromScan = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(bulkRegisterFromScanInput)
+	.validator(bulkRegisterFromScanInput)
 	.handler(({ data, context }) =>
 		importBatchService.bulkRegisterFromScan(context.user.id, data),
 	);
@@ -33,7 +33,7 @@ export const bulkRegisterFromScan = createServerFn({ method: "POST" })
  */
 export const undoImportBatch = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
-	.inputValidator(
+	.validator(
 		z.object({
 			batchId: z.string().min(1).max(80),
 			force: z.boolean().optional(),
@@ -60,7 +60,7 @@ export const listImportBatches = createServerFn({ method: "GET" })
  */
 export const getImportBatch = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.inputValidator(z.object({ batchId: z.string().min(1).max(80) }))
+	.validator(z.object({ batchId: z.string().min(1).max(80) }))
 	.handler(({ data, context }) =>
 		importBatchService.getImportBatch(context.user.id, data.batchId),
 	);
@@ -72,7 +72,7 @@ export const getImportBatch = createServerFn({ method: "GET" })
  */
 export const getImportBatchDetail = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
-	.inputValidator(z.object({ batchId: z.string().min(1).max(80) }))
+	.validator(z.object({ batchId: z.string().min(1).max(80) }))
 	.handler(({ data, context }) =>
 		importBatchService.getImportBatchDetail(context.user.id, data.batchId),
 	);
