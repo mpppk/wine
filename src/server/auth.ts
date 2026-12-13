@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { auth } from "#/lib/auth";
+import { auth, isPasswordResetAvailable } from "#/lib/auth";
 import { type RouteSession, toRouteSession } from "#/lib/route-session";
 
 /**
@@ -24,3 +24,7 @@ export const getRouteSession = createServerFn({ method: "GET" }).handler(
 		return toRouteSession(session);
 	},
 );
+
+export const getPasswordResetAvailability = createServerFn({
+	method: "GET",
+}).handler((): boolean => isPasswordResetAvailable);

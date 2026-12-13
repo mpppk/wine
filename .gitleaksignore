@@ -1,0 +1,2 @@
+# Synthetic sequential token in the original password-reset URL test.
+0f03ec9c411bcf4b07d8c1ae6173d7868a69ec9c:src/lib/password-reset.test.ts:generic-api-key:6
