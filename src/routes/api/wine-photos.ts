@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { MAX_PHOTO_BYTES, MAX_PHOTOS_PER_ENTRY } from "#/lib/drunk-wine/photo";
+import {
+	PHOTO_FINGERPRINTS_FIELD,
+	parsePhotoFingerprintsField,
+} from "#/lib/drunk-wine/photo-fingerprint";
 import { HttpError } from "#/lib/errors";
 import {
 	API_ERROR_MESSAGES,
@@ -9,11 +13,12 @@ import {
 	requireApiSession,
 	validateDeclaredPhotoFiles,
 } from "#/lib/images/form-api";
-import { logError } from "#/lib/logger";
+import { reportServerException } from "#/lib/observability/server-exception";
 import {
 	type PhotoLayoutItem,
 	syncDrunkWinePhotos,
 } from "#/lib/services/drunk-wine-service";
+import { recordPhotoFingerprints } from "#/lib/services/photo-fingerprint-service";
 
 // マイセラーのワイン写真アップロード。/api/upload(アバター専用・ユーザ毎1キー固定)
 // とはキー体系が異なるため別ルートにする。写真集合を「最終並び順」で全置換で同期する
@@ -22,6 +27,7 @@ import {
 //  - entryId=対象エントリID(本人所有のみ。所有権はサービス層で userId と突合)
 //  - photo=File(新規追加ぶん。0個以上。順序は layout の new.index が参照する)
 //  - thumb=File(任意。photo と同じ順の一覧用サムネイル。#237)
+//  - fingerprints=元写真の指紋の JSON 配列(任意。photo と同じ順。#707)
 //  - layout=JSON文字列。最終並び順の配列で各要素は
 //      { "type": "existing", "key": R2キー } … 既存写真を保持
 //      { "type": "new", "index": number }    … photo[index] を新規追加
@@ -126,6 +132,16 @@ export const Route = createFileRoute("/api/wine-photos")({
 						entryId,
 						items,
 					);
+					// 新しく足した写真の元写真の指紋を記録する(#707)。`photo` と同じ順。
+					// 所有権は syncDrunkWinePhotos が確かめ済み。失敗しても保存は成功のまま
+					await recordPhotoFingerprints(
+						session.user.id,
+						parsePhotoFingerprintsField(
+							formData.get(PHOTO_FINGERPRINTS_FIELD),
+							files.length,
+						),
+						{ drunkWineId: entryId },
+					);
 					return apiJson({ entry });
 				} catch (e) {
 					// サービス層が投げる HttpError(404/400等)は status とメッセージを透過する。
@@ -134,10 +150,14 @@ export const Route = createFileRoute("/api/wine-photos")({
 						return apiJsonError(e.message, e.status);
 					}
 					// 想定外の内部失敗は文脈付きで記録し、生メッセージは出さず500で返す(#156)。
-					logError("wine photo sync failed", {
-						userId: session.user.id,
-						err: e,
-					});
+					reportServerException(
+						"wine photo sync failed",
+						{
+							userId: session.user.id,
+							err: e,
+						},
+						{ source: "api", tags: { route: "/api/wine-photos" } },
+					);
 					return apiJsonError("写真の保存に失敗しました", 500);
 				}
 			},

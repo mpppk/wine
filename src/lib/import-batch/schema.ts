@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { AI_WINE_LIST_MAX_WINES } from "#/lib/ai/config";
 import { calendarDateSchema } from "#/lib/date/calendar-date";
+import { photoBoxEntriesSchema } from "#/lib/drunk-wine/photo-box";
 import { drunkWineReferenceInputs } from "#/lib/drunk-wine/reference-inputs";
 import {
 	createWineTastingInput,
 	drunkWineFields,
 	NOTE_MAX,
 } from "#/lib/drunk-wine/schema";
+import { photoDatesSchema } from "#/lib/import-batch/photo-dates";
 import {
 	createPlaceInput,
 	MAX_PHOTOS_PER_IMPORT_BATCH,
@@ -66,9 +68,27 @@ const importItemInput = z
 				 * 取得元にもなる(サーバが対応写真をすべて複製する)。
 				 */
 				photoIndexes: wineSightingFields.photoIndexes,
+				/**
+				 * 写真ごとの、その銘柄があった枠(#693)。解析が Jev で求め、レビュー画面で
+				 * 手直しされた値。体験記録に保存し、銘柄写真の複製へ写す。番号が
+				 * `photoIndexes` / `photoIndex` に無い枠はサーバが落とす。
+				 */
+				photoBoxes: photoBoxEntriesSchema(
+					MAX_PHOTOS_PER_IMPORT_BATCH - 1,
+				).optional(),
 				price: wineSightingFields.price,
 				memo: wineSightingFields.memo,
 			})
+			.optional(),
+		/**
+		 * 作らない体験記録の日付(#712)。同じ日にもう記録済みの日付(#706)で、銘柄が
+		 * 別の日の写真にも写っているときに、記録済みの日付のぶんだけを除く。
+		 * **既存エントリ(`existingId`)のときだけ**指定できる——新規作成の銘柄に
+		 * 記録済みの日付は無い。
+		 */
+		skipDates: z
+			.array(calendarDateSchema)
+			.max(MAX_PHOTOS_PER_IMPORT_BATCH)
 			.optional(),
 		/** 「飲んだ」トグルで入力された飲用記録。未指定なら作らない */
 		tasting: createWineTastingInput.optional(),
@@ -108,6 +128,9 @@ const importItemInput = z
 	})
 	.refine((v) => !!v.existingId !== !!v.wine, {
 		error: "既存エントリの指定と新規銘柄はどちらか一方を指定してください",
+	})
+	.refine((v) => !v.skipDates?.length || !!v.existingId, {
+		error: "記録済みの日付の除外は既存エントリにだけ指定できます",
 	});
 
 /**
@@ -125,11 +148,23 @@ export const bulkRegisterFromScanInput = z
 		placeId: z.string().min(1).max(80).optional(),
 		/** その場で新規作成する場所。placeId と排他 */
 		newPlace: createPlaceInput.optional(),
-		/** 見かけた日。バッチ内の全目撃記録の既定値になる */
+		/**
+		 * 見かけた日。写真ごとの日付(`photoDates`)が無い写真・写真の対応が無い
+		 * 銘柄の体験記録の日付になる
+		 */
 		seenOn: calendarDateSchema.optional(),
+		/**
+		 * 写真ごとの日付(#712)。`photoCount` と同じ長さで、日付の無い写真は null。
+		 * 体験記録の日付は、その銘柄が写っていた写真の日付から決める(規則は
+		 * `planItemEncounters`)。未指定なら全銘柄が `seenOn`(従来どおり)。
+		 */
+		photoDates: photoDatesSchema(MAX_PHOTOS_PER_IMPORT_BATCH).optional(),
 		/** 後段でアップロードする写真の枚数 */
 		photoCount: z.number().int().min(0).max(MAX_PHOTOS_PER_IMPORT_BATCH),
 		items: z.array(importItemInput).min(1).max(MAX_ITEMS_PER_IMPORT),
+	})
+	.refine((v) => !v.photoDates || v.photoDates.length === v.photoCount, {
+		error: "写真ごとの日付の数が、送信する写真の枚数と一致しません",
 	})
 	.refine((v) => !(v.placeId && v.newPlace), {
 		error: "場所は既存の選択か新規作成のどちらか一方にしてください",
@@ -144,6 +179,9 @@ export const bulkRegisterFromScanInput = z
 						i.sighting.photoIndex < v.photoCount) &&
 					(i.sighting?.photoIndexes ?? []).every(
 						(photo) => photo < v.photoCount,
+					) &&
+					(i.sighting?.photoBoxes ?? []).every(
+						(entry) => entry.photoIndex < v.photoCount,
 					),
 			),
 		{ error: "写真の番号が、送信する写真の枚数を超えています" },
