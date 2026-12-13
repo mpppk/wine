@@ -5,7 +5,7 @@ import { db } from "#/db";
 import { user } from "#/db/auth-schema";
 import { auth } from "#/lib/auth";
 import { handleAuthRequest } from "./auth-ingress";
-import { RAW_ADMIN_AUTH_ENDPOINTS } from "./blocked-auth-paths";
+import { publicAuthEndpoints } from "./auth-policy";
 
 // 生 admin エンドポイントの回帰テスト(#543)を実D1上で検証する。
 //
@@ -97,22 +97,22 @@ beforeAll(async () => {
 });
 
 describe("生エンドポイント経由の昇格・乗っ取りは拒否される", () => {
-	it("set-role が 403 になり、対象の role は変わらない", async () => {
+	it("set-role が 404 になり、対象の role は変わらない", async () => {
 		expect(await roleOf(victimId)).toBe("user");
 		const res = await guardedFetch("/api/auth/admin/set-role", {
 			cookie: adminCookie,
 			body: { userId: victimId, role: "admin" },
 		});
-		expect(res.status).toBe(403);
+		expect(res.status).toBe(404);
 		expect(await roleOf(victimId)).toBe("user");
 	});
 
-	it("set-user-password が 403 になり、旧パスワードでサインインできる", async () => {
+	it("set-user-password が 404 になり、旧パスワードでサインインできる", async () => {
 		const res = await guardedFetch("/api/auth/admin/set-user-password", {
 			cookie: adminCookie,
 			body: { userId: victimId, newPassword: "hijacked-password-9999" },
 		});
-		expect(res.status).toBe(403);
+		expect(res.status).toBe(404);
 		// 乗っ取られていないこと=旧パスワードが生きていることで確認する。
 		const signIn = await guardedFetch("/api/auth/sign-in/email", {
 			body: { email: victimEmail, password: PASSWORD },
@@ -121,12 +121,13 @@ describe("生エンドポイント経由の昇格・乗っ取りは拒否され�
 	});
 
 	it("列挙した危険操作がすべて同じ関門で拒否される", async () => {
-		for (const endpoint of RAW_ADMIN_AUTH_ENDPOINTS) {
+		for (const endpoint of Object.values(internalAuthEndpoints)) {
+			if (!endpoint) continue;
 			const res = await guardedFetch(`/api/auth${endpoint}`, {
 				cookie: adminCookie,
 				body: {},
 			});
-			expect(res.status, endpoint).toBe(403);
+			expect(res.status, endpoint).toBe(404);
 		}
 	});
 
@@ -135,7 +136,7 @@ describe("生エンドポイント経由の昇格・乗っ取りは拒否され�
 			method: "GET",
 			cookie: adminCookie,
 		});
-		expect(res.status).toBe(403);
+		expect(res.status).toBe(404);
 	});
 });
 
@@ -157,4 +158,101 @@ describe("正規経路は従来どおり動く", () => {
 		await auth.api.unbanUser({ body: { userId: victimId }, headers });
 		expect(await bannedOf(victimId)).toBe(false);
 	});
+});
+
+// 未公開経路も名前とパスを固定し、プラグイン更新で追加された API のレビューを必須にする。
+// null は HTTP パスのないサーバ専用 API。
+const internalAuthEndpoints = {
+	signInSocial: "/sign-in/social",
+	callbackOAuth: "/callback/:id",
+	verifyPassword: "/verify-password",
+	verifyEmail: "/verify-email",
+	sendVerificationEmail: "/send-verification-email",
+	changeEmail: "/change-email",
+	changePassword: "/change-password",
+	setPassword: null,
+	updateSession: "/update-session",
+	deleteUser: "/delete-user",
+	requestPasswordResetCallback: "/reset-password/:token",
+	listSessions: "/list-sessions",
+	revokeSession: "/revoke-session",
+	revokeSessions: "/revoke-sessions",
+	revokeOtherSessions: "/revoke-other-sessions",
+	linkSocialAccount: "/link-social",
+	listUserAccounts: "/list-accounts",
+	deleteUserCallback: "/delete-user/callback",
+	unlinkAccount: "/unlink-account",
+	refreshToken: "/refresh-token",
+	getAccessToken: "/get-access-token",
+	accountInfo: "/account-info",
+	setRole: "/admin/set-role",
+	getUser: "/admin/get-user",
+	createUser: "/admin/create-user",
+	adminUpdateUser: "/admin/update-user",
+	listUsers: "/admin/list-users",
+	listUserSessions: "/admin/list-user-sessions",
+	unbanUser: "/admin/unban-user",
+	banUser: "/admin/ban-user",
+	impersonateUser: "/admin/impersonate-user",
+	stopImpersonating: "/admin/stop-impersonating",
+	revokeUserSession: "/admin/revoke-user-session",
+	revokeUserSessions: "/admin/revoke-user-sessions",
+	removeUser: "/admin/remove-user",
+	setUserPassword: "/admin/set-user-password",
+	userHasPermission: "/admin/has-permission",
+	oauth2Continue: "/oauth2/continue",
+	oauth2EndSession: "/oauth2/end-session",
+	oauth2EndSessionConfirmation: "/oauth2/end-session/confirm",
+	adminCreateOAuthClient: "/admin/oauth2/create-client",
+	createOAuthClient: "/oauth2/create-client",
+	getOAuthClient: "/oauth2/get-client",
+	getOAuthClientPublic: "/oauth2/public-client",
+	getOAuthClientPublicPrelogin: "/oauth2/public-client-prelogin",
+	getOAuthClients: "/oauth2/get-clients",
+	adminUpdateOAuthClient: "/admin/oauth2/update-client",
+	updateOAuthClient: "/oauth2/update-client",
+	rotateClientSecret: "/oauth2/client/rotate-secret",
+	rotateClientKeys: "/oauth2/client/rotate-keys",
+	deleteOAuthClient: "/oauth2/delete-client",
+	getOAuthConsent: "/oauth2/get-consent",
+	getOAuthConsents: "/oauth2/get-consents",
+	updateOAuthConsent: "/oauth2/update-consent",
+	deleteOAuthConsent: "/oauth2/delete-consent",
+	adminCreateOAuthResource: "/admin/oauth2/resources",
+	adminListOAuthResources: "/admin/oauth2/resources",
+	adminGetOAuthResource: "/admin/oauth2/resources/:identifier",
+	adminUpdateOAuthResource: "/admin/oauth2/resources/:identifier",
+	adminDeleteOAuthResource: "/admin/oauth2/resources/:identifier",
+	adminLinkClientResource:
+		"/admin/oauth2/resources/:identifier/clients/:client_id",
+	adminUnlinkClientResource:
+		"/admin/oauth2/resources/:identifier/clients/:client_id",
+	ok: "/ok",
+	error: "/error",
+	verifyWineToken: "/wine/verify-token",
+} as const;
+
+it("全 auth.api が公開・非公開のどちらかに分類されている", () => {
+	const actual = Object.fromEntries(
+		Object.entries(auth.api).map(([key, endpoint]) => [
+			key,
+			"path" in endpoint ? (endpoint.path ?? null) : null,
+		]),
+	);
+	expect(actual).toEqual({ ...publicAuthEndpoints, ...internalAuthEndpoints });
+});
+it.each([
+	"/ok",
+	"/admin/future",
+	"/future",
+	"//sign-in/email",
+	"/sign-in/email/",
+	"/sign-in%2Femail",
+])("未許可の %s を転送しない", async (path) => {
+	for (const method of ["GET", "POST"]) {
+		const res = await handleAuthRequest(
+			new Request(`http://localhost:3000/api/auth${path}`, { method }),
+		);
+		expect(res.status).toBe(404);
+	}
 });
