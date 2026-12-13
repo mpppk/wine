@@ -95,17 +95,6 @@ jobs:
       # 依存パッケージの既知の脆弱性を検査する。--audit-level=high は high 以上の
       # advisory があると exit 1 になる。--ignore は原則使わない(ゼロ件を維持する)。
       #
-      # 例外として package.json の check:audit で better-auth 1.6 系の3件だけを
-      # --ignore している(#701)。修正版は 1.7.7 以降のみだが、1.7 で `mcp` プラグイン・
-      # withMcpAuth・oAuthDiscoveryMetadata が削除され MCP OAuth の移行(スキーマ変更)を
-      # 伴うため即時には上げられない。いずれも前提機能を本アプリは使っておらず悪用不可:
-      #  - GHSA-965c-763c-88jm: Magic Link プラグイン + ソーシャル/Generic OAuth が前提
-      #  - GHSA-r4xp-prcw-77qf: oauth-proxy プラグインが前提
-      #  - GHSA-q84f-53jg-9ppm: device-authorization プラグインが前提
-      # 上記プラグインを足すなら先に #701 を済ませること。better-auth / @better-auth/stripe
-      # は lockfile maintenance で 1.7 を引かないよう ~1.6 に固定している。移行時に
-      # ignore と固定を外す。
-      #
       # 推移的依存の脆弱性は package.json の `overrides` で修正版に寄せる:
       #  - adm-zip 0.6.1: mapshaper(geodata ビルド専用の dev 依存)が ^0.5.9 を要求し、
       #    最新の mapshaper でも上がらないため。mapshaper 本体の zip 読み書きは

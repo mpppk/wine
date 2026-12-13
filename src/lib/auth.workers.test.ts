@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { auth } from "#/lib/auth";
 import { signUpTestUser } from "#/lib/auth-test-helpers";
+import { revokeMcp } from "#/lib/services/admin-actions";
 
 // better-auth のレートリミットを D1 永続ストレージ(rate_limit テーブル / drizzle/0017)で
 // 有効化したこと(Issue #31)を実D1(miniflare)上で検証する。既定のインメモリ storage は
@@ -106,28 +107,22 @@ describe("auth rate limiting keys by client IP (#197)", () => {
 
 // MCP の OAuth 認可で同意と PKCE をサーバ側で強制する(Issue #633)。
 //
-// 背景: /api/auth/mcp/authorize は同意画面(/oauth/consent)の表示と PKCE が
+// 背景: /api/auth/oauth2/authorize は同意画面(/oauth/consent)の表示と PKCE が
 // クライアントの申告(prompt=consent・code_challenge)に依存しており、動的クライアント
 // 登録(RFC 7591)が無認証で開放されているため、悪用が可能だった。auth.ts で
 // oidcConfig.requirePKCE=true と hooks.before での prompt=consent 強制を配線し、
 // 第三者クライアントでも同意を迂回できず、PKCE 無しではコードもトークンも出ない。
 //
-// 注意: authorize のリダイレクト(ctx.redirect の FOUND)や token の 400 は、
-// Response としては正しく返るが、better-auth が同じ APIError を unhandled rejection
-// としても吐く(上記の #31 コメントと同型)。期待どおりの制御フロー分は
-// vitest.config.ts の onUnhandledError で握り(MCP プラグイン由来に限定)、
-// アサーション自体は status/location/body で判定するため検証は弱めない。
-
 // RFC 7636 Appendix B の既知ペア(verifier→challenge の対応が正しいことが保証される)。
 const MCP_PKCE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const MCP_PKCE_CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 // Inspector と同じコールバック先。DCR で登録した値と authorize/token で使う値を一致させる。
-const MCP_TEST_REDIRECT_URI = "http://localhost:6274/oauth/callback";
+const MCP_TEST_REDIRECT_URI = "http://127.0.0.1:6274/oauth/callback";
 
 /** 第三者クライアントを動的登録し、client_id を返す(Inspector の DCR と同じ経路) */
 async function registerThirdPartyClient(clientIp: string): Promise<string> {
 	const res = await auth.handler(
-		new Request(`${BASE_URL}/api/auth/mcp/register`, {
+		new Request(`${BASE_URL}/api/auth/oauth2/register`, {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -164,8 +159,8 @@ function authorizeRequest(
 		client_id: clientId,
 		redirect_uri: MCP_TEST_REDIRECT_URI,
 		response_type: "code",
-		scope: "openid profile",
-		state: "test-state",
+		scope: "wine:register offline_access",
+		state: "test-state-1234567890",
 	});
 	if (args.withPromptConsent) params.set("prompt", "consent");
 	// prompt 無しが既定。サーバ側の強制が無ければ、そのままコードが直接返る。
@@ -174,7 +169,7 @@ function authorizeRequest(
 		params.set("code_challenge_method", args.challengeMethod ?? "S256");
 	}
 	return auth.handler(
-		new Request(`${BASE_URL}/api/auth/mcp/authorize?${params}`, {
+		new Request(`${BASE_URL}/api/auth/oauth2/authorize?${params}`, {
 			method: "GET",
 			headers: { cookie, origin: BASE_URL, "cf-connecting-ip": clientIp },
 		}),
@@ -189,12 +184,11 @@ async function issueCodeViaConsent(
 ): Promise<string> {
 	const authRes = await authorizeRequest(clientId, cookie, clientIp);
 	expect(authRes.status).toBe(302);
-	const consentCode =
-		new URL(authRes.headers.get("location") ?? "", BASE_URL).searchParams.get(
-			"consent_code",
-		) ?? "";
-	expect(consentCode).not.toBe("");
-
+	const oauthQuery = new URL(
+		authRes.headers.get("location") ?? "",
+		BASE_URL,
+	).search.slice(1);
+	expect(oauthQuery).toContain("sig=");
 	const consentRes = await auth.handler(
 		new Request(`${BASE_URL}/api/auth/oauth2/consent`, {
 			method: "POST",
@@ -204,14 +198,14 @@ async function issueCodeViaConsent(
 				cookie,
 				"cf-connecting-ip": clientIp,
 			},
-			body: JSON.stringify({ accept: true, consent_code: consentCode }),
+			body: JSON.stringify({ accept: true, oauth_query: oauthQuery }),
 		}),
 	);
 	expect(consentRes.status).toBe(200);
-	const { redirectURI } = (await consentRes.json()) as {
-		redirectURI: string;
+	const { url } = (await consentRes.json()) as {
+		url: string;
 	};
-	const code = new URL(redirectURI).searchParams.get("code") ?? "";
+	const code = new URL(url, BASE_URL).searchParams.get("code") ?? "";
 	expect(code).not.toBe("");
 	return code;
 }
@@ -224,14 +218,14 @@ function tokenRequest(args: {
 	withVerifier?: boolean;
 }): Promise<Response> {
 	return auth.handler(
-		new Request(`${BASE_URL}/api/auth/mcp/token`, {
+		new Request(`${BASE_URL}/api/auth/oauth2/token`, {
 			method: "POST",
 			headers: {
-				"content-type": "application/json",
+				"content-type": "application/x-www-form-urlencoded",
 				origin: BASE_URL,
 				"cf-connecting-ip": args.clientIp,
 			},
-			body: JSON.stringify({
+			body: new URLSearchParams({
 				grant_type: "authorization_code",
 				code: args.code,
 				redirect_uri: MCP_TEST_REDIRECT_URI,
@@ -262,8 +256,8 @@ describe("MCP OAuth の同意と PKCE はサーバ側で強制される (#633)",
 		const location = res.headers.get("location") ?? "";
 		// 同意画面へ行き、クライアントの redirect_uri へ直接コードは返さない。
 		// 旧コードではここが redirect_uri?code=... になり、このテストが赤になる。
-		expect(location.startsWith("/oauth/consent?")).toBe(true);
-		expect(location).toContain("consent_code=");
+		expect(new URL(location, BASE_URL).pathname).toBe("/oauth/consent");
+		expect(location).toContain("sig=");
 		expect(location.startsWith(MCP_TEST_REDIRECT_URI)).toBe(false);
 		expect(location).not.toContain("?code=");
 		expect(location).not.toContain("&code=");
@@ -276,31 +270,22 @@ describe("MCP OAuth の同意と PKCE はサーバ側で強制される (#633)",
 			client_id: clientId,
 			redirect_uri: MCP_TEST_REDIRECT_URI,
 			response_type: "code",
-			scope: "openid profile",
-			state: "test-state",
+			scope: "wine:register offline_access",
+			state: "test-state-1234567890",
 			code_challenge: MCP_PKCE_CHALLENGE,
 			code_challenge_method: "S256",
 		});
 		const res = await auth.handler(
-			new Request(`${BASE_URL}/api/auth/mcp/authorize?${params}`, {
+			new Request(`${BASE_URL}/api/auth/oauth2/authorize?${params}`, {
 				method: "GET",
 				headers: { "cf-connecting-ip": ip },
 			}),
 		);
 		expect(res.status).toBe(302);
-		expect(res.headers.get("location")?.startsWith("/login")).toBe(true);
-		// ログイン後の再開は oidc_login_prompt Cookie の query をそのまま使うため、
-		// authorize 時点で強制した prompt=consent がここに残ることが効きの証拠。
-		const loginPrompt = res.headers
-			.getSetCookie()
-			.find((c) => c.startsWith("oidc_login_prompt="));
-		expect(loginPrompt).toBeTruthy();
-		const encoded = loginPrompt?.split(";")[0]?.split("=")[1] ?? "";
-		const dot = encoded.lastIndexOf(".");
-		const stored = JSON.parse(
-			decodeURIComponent(dot > 0 ? encoded.slice(0, dot) : encoded),
-		) as { prompt?: string };
-		expect(stored.prompt).toBe("consent");
+		const login = new URL(res.headers.get("location") ?? "", BASE_URL);
+		expect(login.pathname).toBe("/login");
+		expect(login.searchParams.get("prompt")).toBe("consent");
+		expect(login.searchParams.get("sig")).toBeTruthy();
 	});
 
 	it("PKCE無しの authorize は invalid_request で拒否される", async () => {
@@ -343,7 +328,7 @@ describe("MCP OAuth の同意と PKCE はサーバ側で強制される (#633)",
 			error_description?: string;
 		};
 		expect(body.error).toBe("invalid_request");
-		expect(body.error_description ?? "").toContain("code verifier");
+		expect(body.error_description ?? "").toContain("code_verifier");
 	});
 
 	it("平文 challenge(S256以外)は拒否される(allowPlain=false の回帰防止)", async () => {
@@ -366,12 +351,12 @@ describe("MCP OAuth の同意と PKCE はサーバ側で強制される (#633)",
 		// 既定でも plain は不許可だが、auth.ts で明示した設定の回帰防止として固定する。
 		expect(location.startsWith(MCP_TEST_REDIRECT_URI)).toBe(true);
 		expect(location).toContain("error=invalid_request");
-		expect(location).toContain("invalid code_challenge method");
+		expect(location).toContain("S256");
 	});
 
 	it("PKCEありの正規のコード交換は通る(既存クライアントの回帰防止)", async () => {
 		const ip = "203.0.113.105";
-		const { cookie } = await signUpTestUser({
+		const { cookie, userId } = await signUpTestUser({
 			name: "mcp legit",
 			email: "mcp-legit-633@example.com",
 			password: "test-password-256",
@@ -389,9 +374,60 @@ describe("MCP OAuth の同意と PKCE はサーバ側で強制される (#633)",
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as {
 			access_token?: string;
+			refresh_token?: string;
 			token_type?: string;
 		};
 		expect(body.access_token).toBeTruthy();
+		expect(body.refresh_token).toBeTruthy();
 		expect(body.token_type?.toLowerCase()).toBe("bearer");
+		const headers = new Headers({
+			authorization: `Bearer ${body.access_token}`,
+		});
+		const verify = () => auth.api.verifyWineToken({ headers });
+		expect(await verify()).toMatchObject({
+			userId,
+			scopes: "wine:register offline_access",
+		});
+		const repeat = await authorizeRequest(clientId, cookie, ip);
+		expect(
+			new URL(repeat.headers.get("location") ?? "", BASE_URL).pathname,
+		).toBe("/oauth/consent");
+		const post = await auth.handler(
+			new Request(`${BASE_URL}/api/auth/oauth2/authorize`, {
+				method: "POST",
+				headers: {
+					origin: BASE_URL,
+					cookie,
+					"content-type": "application/x-www-form-urlencoded",
+					"cf-connecting-ip": ip,
+				},
+				body: new URLSearchParams({
+					client_id: clientId,
+					redirect_uri: MCP_TEST_REDIRECT_URI,
+					response_type: "code",
+					scope: "wine:register offline_access",
+					state: "repeated-post-authorization",
+					code_challenge: MCP_PKCE_CHALLENGE,
+					code_challenge_method: "S256",
+					resource: `${BASE_URL}/api/mcp`,
+				}),
+			}),
+		);
+		expect(new URL(post.headers.get("location") ?? "", BASE_URL).pathname).toBe(
+			"/oauth/consent",
+		);
+		await revokeMcp({
+			actorUserId: userId,
+			targetUserId: userId,
+			reason: "integration test",
+		});
+		expect(await verify()).toBeNull();
+		expect(
+			await env.DB.prepare(
+				"SELECT COUNT(*) AS n FROM oauth_refresh_token WHERE user_id = ?",
+			)
+				.bind(userId)
+				.first("n"),
+		).toBe(0);
 	});
 });

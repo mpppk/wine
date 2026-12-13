@@ -13,7 +13,7 @@ import {
 import { db } from "#/db";
 import {
 	oauthAccessToken,
-	oauthApplication,
+	oauthClient,
 	oauthConsent,
 	session,
 	subscription,
@@ -210,7 +210,7 @@ export interface AdminUserDetail {
 	/** MCP(OAuth)連携アプリの一覧(clientId 単位で集約)。 */
 	mcpConnections: Array<{
 		clientId: string;
-		/** oauth_application.name(登録が消えていれば null)。 */
+		/** oauth_client.name(登録が消えていれば null)。 */
 		appName: string | null;
 		/** 付与スコープ(トークンまたは同意から)。 */
 		scopes: string | null;
@@ -339,33 +339,30 @@ export async function getUserDetail(
 			.from(session)
 			.where(and(eq(session.userId, userId), gt(session.expiresAt, now)))
 			.orderBy(desc(session.createdAt)),
-		// MCP アクセストークン(oauth_application にアプリ名を left join)。
+		// MCP アクセストークン(oauth_client にアプリ名を left join)。
 		db
 			.select({
 				clientId: oauthAccessToken.clientId,
-				appName: oauthApplication.name,
-				scopes: oauthAccessToken.scopes,
-				expiresAt: oauthAccessToken.accessTokenExpiresAt,
+				appName: oauthClient.name,
+				scopes: sql<string>`${oauthAccessToken.scopes}`.mapWith(oauthScopes),
+				expiresAt: oauthAccessToken.expiresAt,
+				revoked: oauthAccessToken.revoked,
 			})
 			.from(oauthAccessToken)
 			.leftJoin(
-				oauthApplication,
-				eq(oauthAccessToken.clientId, oauthApplication.clientId),
+				oauthClient,
+				eq(oauthAccessToken.clientId, oauthClient.clientId),
 			)
 			.where(eq(oauthAccessToken.userId, userId)),
-		// MCP 同意(oauth_application にアプリ名を left join)。
+		// MCP 同意(oauth_client にアプリ名を left join)。
 		db
 			.select({
 				clientId: oauthConsent.clientId,
-				appName: oauthApplication.name,
-				scopes: oauthConsent.scopes,
-				consentGiven: oauthConsent.consentGiven,
+				appName: oauthClient.name,
+				scopes: sql<string>`${oauthConsent.scopes}`.mapWith(oauthScopes),
 			})
 			.from(oauthConsent)
-			.leftJoin(
-				oauthApplication,
-				eq(oauthConsent.clientId, oauthApplication.clientId),
-			)
+			.leftJoin(oauthClient, eq(oauthConsent.clientId, oauthClient.clientId))
 			.where(eq(oauthConsent.userId, userId)),
 	]);
 
@@ -385,7 +382,7 @@ export async function getUserDetail(
 		};
 		entry.appName ??= t.appName;
 		entry.scopes ??= t.scopes;
-		if (t.expiresAt && t.expiresAt.getTime() > now.getTime()) {
+		if (!t.revoked && t.expiresAt && t.expiresAt.getTime() > now.getTime()) {
 			entry.activeTokenCount += 1;
 			if (
 				!entry.latestTokenExpiresAt ||
@@ -407,7 +404,7 @@ export async function getUserDetail(
 		};
 		entry.appName ??= c.appName;
 		entry.scopes ??= c.scopes;
-		entry.consentGiven = c.consentGiven;
+		entry.consentGiven = true;
 		mcpByClient.set(c.clientId, entry);
 	}
 
@@ -458,4 +455,8 @@ export async function findConsumersInRange(
 		.where(where)
 		.limit(limit);
 	return { total, userIds: rows.map((r) => r.userId), capped: total > limit };
+}
+
+function oauthScopes(raw: string): string {
+	return JSON.parse(raw).join(" ");
 }

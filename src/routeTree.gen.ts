@@ -45,6 +45,7 @@ import { Route as ApiImagesSplatRouteImport } from './routes/api/images/$'
 import { Route as CellarEntryIdIndexRouteImport } from './routes/cellar.$entryId.index'
 import { Route as CellarEntryIdEditRouteImport } from './routes/cellar.$entryId.edit'
 import { Route as CellarImportHistoryRouteImport } from './routes/cellar.import_.history'
+import { Route as DotwellKnownOauthAuthorizationServerApiAuthRouteImport } from './routes/[.]well-known/oauth-authorization-server/api.auth'
 import { Route as CellarImportHistoryDetailBatchIdRouteImport } from './routes/cellar.import_.history-detail.$batchId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -229,6 +230,12 @@ const CellarImportHistoryRoute = CellarImportHistoryRouteImport.update({
   path: '/cellar/import/history',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DotwellKnownOauthAuthorizationServerApiAuthRoute =
+  DotwellKnownOauthAuthorizationServerApiAuthRouteImport.update({
+    id: '/api/auth',
+    path: '/api/auth',
+    getParentRoute: () => DotwellKnownOauthAuthorizationServerRoute,
+  } as any)
 const CellarImportHistoryDetailBatchIdRoute =
   CellarImportHistoryDetailBatchIdRouteImport.update({
     id: '/cellar/import_/history-detail/$batchId',
@@ -246,7 +253,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/welcome': typeof WelcomeRoute
-  '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRoute
+  '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRouteWithChildren
   '/.well-known/oauth-protected-resource': typeof DotwellKnownOauthProtectedResourceRoute
   '/admin/$userId': typeof AdminUserIdRoute
   '/admin/bulk-credit': typeof AdminBulkCreditRoute
@@ -273,6 +280,7 @@ export interface FileRoutesByFullPath {
   '/cellar/$entryId/edit': typeof CellarEntryIdEditRoute
   '/cellar/import/history': typeof CellarImportHistoryRoute
   '/cellar/$entryId/': typeof CellarEntryIdIndexRoute
+  '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/cellar/import/history-detail/$batchId': typeof CellarImportHistoryDetailBatchIdRoute
 }
 export interface FileRoutesByTo {
@@ -285,7 +293,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/welcome': typeof WelcomeRoute
-  '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRoute
+  '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRouteWithChildren
   '/.well-known/oauth-protected-resource': typeof DotwellKnownOauthProtectedResourceRoute
   '/admin/$userId': typeof AdminUserIdRoute
   '/admin/bulk-credit': typeof AdminBulkCreditRoute
@@ -312,6 +320,7 @@ export interface FileRoutesByTo {
   '/cellar/$entryId/edit': typeof CellarEntryIdEditRoute
   '/cellar/import/history': typeof CellarImportHistoryRoute
   '/cellar/$entryId': typeof CellarEntryIdIndexRoute
+  '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/cellar/import/history-detail/$batchId': typeof CellarImportHistoryDetailBatchIdRoute
 }
 export interface FileRoutesById {
@@ -325,7 +334,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
   '/welcome': typeof WelcomeRoute
-  '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRoute
+  '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerRouteWithChildren
   '/.well-known/oauth-protected-resource': typeof DotwellKnownOauthProtectedResourceRoute
   '/admin/$userId': typeof AdminUserIdRoute
   '/admin/bulk-credit': typeof AdminBulkCreditRoute
@@ -352,6 +361,7 @@ export interface FileRoutesById {
   '/cellar/$entryId/edit': typeof CellarEntryIdEditRoute
   '/cellar/import_/history': typeof CellarImportHistoryRoute
   '/cellar/$entryId/': typeof CellarEntryIdIndexRoute
+  '/.well-known/oauth-authorization-server/api/auth': typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
   '/cellar/import_/history-detail/$batchId': typeof CellarImportHistoryDetailBatchIdRoute
 }
 export interface FileRouteTypes {
@@ -393,6 +403,7 @@ export interface FileRouteTypes {
     | '/cellar/$entryId/edit'
     | '/cellar/import/history'
     | '/cellar/$entryId/'
+    | '/.well-known/oauth-authorization-server/api/auth'
     | '/cellar/import/history-detail/$batchId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -432,6 +443,7 @@ export interface FileRouteTypes {
     | '/cellar/$entryId/edit'
     | '/cellar/import/history'
     | '/cellar/$entryId'
+    | '/.well-known/oauth-authorization-server/api/auth'
     | '/cellar/import/history-detail/$batchId'
   id:
     | '__root__'
@@ -471,6 +483,7 @@ export interface FileRouteTypes {
     | '/cellar/$entryId/edit'
     | '/cellar/import_/history'
     | '/cellar/$entryId/'
+    | '/.well-known/oauth-authorization-server/api/auth'
     | '/cellar/import_/history-detail/$batchId'
   fileRoutesById: FileRoutesById
 }
@@ -484,7 +497,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
   WelcomeRoute: typeof WelcomeRoute
-  DotwellKnownOauthAuthorizationServerRoute: typeof DotwellKnownOauthAuthorizationServerRoute
+  DotwellKnownOauthAuthorizationServerRoute: typeof DotwellKnownOauthAuthorizationServerRouteWithChildren
   DotwellKnownOauthProtectedResourceRoute: typeof DotwellKnownOauthProtectedResourceRoute
   AdminUserIdRoute: typeof AdminUserIdRoute
   AdminBulkCreditRoute: typeof AdminBulkCreditRoute
@@ -768,6 +781,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CellarImportHistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/.well-known/oauth-authorization-server/api/auth': {
+      id: '/.well-known/oauth-authorization-server/api/auth'
+      path: '/api/auth'
+      fullPath: '/.well-known/oauth-authorization-server/api/auth'
+      preLoaderRoute: typeof DotwellKnownOauthAuthorizationServerApiAuthRouteImport
+      parentRoute: typeof DotwellKnownOauthAuthorizationServerRoute
+    }
     '/cellar/import_/history-detail/$batchId': {
       id: '/cellar/import_/history-detail/$batchId'
       path: '/cellar/import/history-detail/$batchId'
@@ -777,6 +797,21 @@ declare module '@tanstack/react-router' {
     }
   }
 }
+
+interface DotwellKnownOauthAuthorizationServerRouteChildren {
+  DotwellKnownOauthAuthorizationServerApiAuthRoute: typeof DotwellKnownOauthAuthorizationServerApiAuthRoute
+}
+
+const DotwellKnownOauthAuthorizationServerRouteChildren: DotwellKnownOauthAuthorizationServerRouteChildren =
+  {
+    DotwellKnownOauthAuthorizationServerApiAuthRoute:
+      DotwellKnownOauthAuthorizationServerApiAuthRoute,
+  }
+
+const DotwellKnownOauthAuthorizationServerRouteWithChildren =
+  DotwellKnownOauthAuthorizationServerRoute._addFileChildren(
+    DotwellKnownOauthAuthorizationServerRouteChildren,
+  )
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -789,7 +824,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignupRoute: SignupRoute,
   WelcomeRoute: WelcomeRoute,
   DotwellKnownOauthAuthorizationServerRoute:
-    DotwellKnownOauthAuthorizationServerRoute,
+    DotwellKnownOauthAuthorizationServerRouteWithChildren,
   DotwellKnownOauthProtectedResourceRoute:
     DotwellKnownOauthProtectedResourceRoute,
   AdminUserIdRoute: AdminUserIdRoute,

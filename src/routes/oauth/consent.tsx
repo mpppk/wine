@@ -17,15 +17,12 @@ import {
 import { getOAuthClientSummary } from "#/server/oauth";
 
 type ConsentSearch = {
-	consent_code?: string;
+	sig?: string;
 	client_id?: string;
 	scope?: string;
 };
 
-// OAuth consent page. better-auth's mcp plugin redirects here (with a signed
-// oidc_consent_prompt cookie) when an authorize request carries
-// prompt=consent; POSTing the decision returns the client redirect URI.
-//
+// oauthProviderClient forwards the signed request on login and consent.
 // **同意フィッシング対策がこの画面の主目的**(#399)。動的クライアント登録(RFC 7591)を
 // 無認証で開放しているため、攻撃者は自前の redirect_uri でクライアントを登録し、
 // 被害者(あるいは MCP を扱う LLM エージェント)にこの画面のリンクを踏ませるだけでよい。
@@ -39,8 +36,7 @@ type ConsentSearch = {
 //    しかも wine スコープ無しのトークンは全ツールを使えるため実態より狭く見える
 export const Route = createFileRoute("/oauth/consent")({
 	validateSearch: (search: Record<string, unknown>): ConsentSearch => ({
-		consent_code:
-			typeof search.consent_code === "string" ? search.consent_code : undefined,
+		sig: typeof search.sig === "string" ? search.sig : undefined,
 		client_id:
 			typeof search.client_id === "string" ? search.client_id : undefined,
 		scope: typeof search.scope === "string" ? search.scope : undefined,
@@ -58,7 +54,7 @@ export const Route = createFileRoute("/oauth/consent")({
 });
 
 function ConsentPage() {
-	const { consent_code, client_id, scope } = Route.useSearch();
+	const { sig, client_id, scope } = Route.useSearch();
 	const client = Route.useLoaderData();
 	const [error, setError] = useState("");
 	const [submitting, setSubmitting] = useState<"accept" | "deny" | null>(null);
@@ -74,17 +70,16 @@ function ConsentPage() {
 		setSubmitting(accept ? "accept" : "deny");
 		try {
 			const { data, error: err } = await authClient.$fetch<{
-				redirectURI?: string;
+				url?: string;
 			}>("/oauth2/consent", {
 				method: "POST",
-				body: { accept, consent_code },
+				body: { accept },
 			});
-			const redirectURI = (data as { redirectURI?: string } | null)
-				?.redirectURI;
+			const url = (data as { url?: string } | null)?.url;
 			if (err) {
 				setError(err.message || "同意の送信に失敗しました");
-			} else if (redirectURI) {
-				window.location.assign(redirectURI);
+			} else if (url) {
+				window.location.assign(url);
 				return;
 			} else if (accept) {
 				setError("リダイレクト先が返されませんでした");
@@ -98,7 +93,7 @@ function ConsentPage() {
 		}
 	};
 
-	if (!consent_code) {
+	if (!sig) {
 		return (
 			<div className="flex justify-center px-4 py-10">
 				<Card className="w-full max-w-md">

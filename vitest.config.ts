@@ -154,14 +154,14 @@ export default defineConfig({
 				errorStack?: unknown;
 			};
 			const stack = typeof err.errorStack === "string" ? err.errorStack : "";
-			if (!stack.includes("/plugins/mcp/")) return;
+			if (!stack.includes("/@better-auth/oauth-provider/")) return;
 			if (err.status === "FOUND" && err.statusCode === 302) return false;
 			if (
 				err.status === "BAD_REQUEST" &&
 				err.statusCode === 400 &&
 				err.body?.error === "invalid_request" &&
 				typeof err.body?.error_description === "string" &&
-				/code verifier|pkce/i.test(err.body.error_description)
+				/code[_ ]verifier|pkce/i.test(err.body.error_description)
 			)
 				return false;
 		},

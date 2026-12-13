@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "#/db";
-import { oauthApplication } from "#/db/auth-schema";
+import { oauthClient } from "#/db/auth-schema";
 
 // 同意画面(/oauth/consent)に出すクライアント情報の取得(#399)。
 //
@@ -26,10 +26,10 @@ export interface OAuthClientSummary {
 	registeredAt: number;
 }
 
-/** 保存形式(カンマ区切り)からホスト名だけを取り出す。パースできないものは捨てる。 */
-function redirectHostsOf(redirectUrls: string): string[] {
+/** 登録済み URI の配列からホスト名だけを取り出す。パースできないものは捨てる。 */
+function redirectHostsOf(redirectUrls: string[]): string[] {
 	const hosts = redirectUrls
-		.split(",")
+
 		.map((raw) => raw.trim())
 		.filter(Boolean)
 		.map((raw) => {
@@ -54,18 +54,18 @@ export async function getOAuthClientSummary(
 ): Promise<OAuthClientSummary | null> {
 	const [row] = await db
 		.select({
-			name: oauthApplication.name,
-			redirectUrls: oauthApplication.redirectUrls,
-			disabled: oauthApplication.disabled,
-			createdAt: oauthApplication.createdAt,
+			name: oauthClient.name,
+			redirectUrls: oauthClient.redirectUris,
+			disabled: oauthClient.disabled,
+			createdAt: oauthClient.createdAt,
 		})
-		.from(oauthApplication)
-		.where(eq(oauthApplication.clientId, clientId))
+		.from(oauthClient)
+		.where(eq(oauthClient.clientId, clientId))
 		.limit(1);
-	if (!row || row.disabled) return null;
+	if (!row?.createdAt || row.disabled) return null;
 	return {
 		name: row.name?.trim() ? row.name.trim() : null,
-		redirectHosts: redirectHostsOf(row.redirectUrls),
+		redirectHosts: redirectHostsOf(JSON.parse(row.redirectUrls)),
 		registeredAt: row.createdAt.getTime(),
 	};
 }

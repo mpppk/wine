@@ -1,6 +1,10 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "#/db";
-import { oauthAccessToken, oauthConsent } from "#/db/auth-schema";
+import {
+	oauthAccessToken,
+	oauthConsent,
+	oauthRefreshToken,
+} from "#/db/auth-schema";
 import {
 	type AdminAuditDetail,
 	adminAuditLog,
@@ -475,6 +479,7 @@ async function revokeMcpConnections(
 			.delete(oauthConsent)
 			.where(eq(oauthConsent.userId, userId))
 			.returning({ id: oauthConsent.id }),
+		db.delete(oauthRefreshToken).where(eq(oauthRefreshToken.userId, userId)),
 	]);
 	return { tokensDeleted: tokens.length, consentsDeleted: consents.length };
 }

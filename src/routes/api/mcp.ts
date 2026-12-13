@@ -1,16 +1,26 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createFileRoute } from "@tanstack/react-router";
-import { withMcpAuth } from "better-auth/plugins";
-import { auth } from "#/lib/auth";
+
+import { auth, mcpResource } from "#/lib/auth";
 import { logWarn } from "#/lib/logger";
 import { bannedResponse } from "#/lib/mcp/ban-guard";
 import { buildMcpServer } from "#/lib/mcp/server";
 import { isUserBanned } from "#/lib/services/user-service";
 
-// Stateless Streamable HTTP MCP endpoint. withMcpAuth resolves the OAuth
-// bearer token to a session (401 + WWW-Authenticate when absent), and each
-// request gets a fresh server/transport pair (the SDK forbids reuse).
-const mcpHandler = withMcpAuth(auth, async (req, session) => {
+async function mcpHandler(req: Request) {
+	const session = await auth.api.verifyWineToken({ headers: req.headers });
+	if (!session) {
+		const metadata = new URL(
+			"/.well-known/oauth-protected-resource",
+			mcpResource,
+		);
+		return new Response(null, {
+			status: 401,
+			headers: {
+				"WWW-Authenticate": `Bearer resource_metadata="${metadata.href}"`,
+			},
+		});
+	}
 	// BAN の実効範囲を MCP へ広げる多層防御(#330)。BAN 時に oauth_access_token は
 	// 失効させるが(admin-actions.banUser)、失効の書き込みが落ちた場合や失効後に
 	// 残ったトークンでも、停止中のユーザが書き込み・AIクレジット消費を続けられない
@@ -30,7 +40,7 @@ const mcpHandler = withMcpAuth(auth, async (req, session) => {
 	});
 	await server.connect(transport);
 	return transport.handleRequest(req);
-});
+}
 
 const methodNotAllowed = () =>
 	new Response("Method Not Allowed", {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "#/db";
 import {
 	oauthAccessToken,
-	oauthApplication,
+	oauthClient,
 	oauthConsent,
 	user,
 } from "#/db/auth-schema";
@@ -58,38 +58,35 @@ async function freshUser(): Promise<string> {
 
 /**
  * MCP(OAuth)連携済みのユーザを作る。BAN 連動失効(#330)の検証に使う。
- * oauth_access_token / oauth_consent は client_id で oauth_application を参照する。
+ * oauth_access_token / oauth_consent は client_id で oauth_client を参照する。
  */
 async function withMcpConnection(userId: string): Promise<void> {
 	const clientId = `client-${userId}`;
 	const now = new Date();
-	await db.insert(oauthApplication).values({
+	await db.insert(oauthClient).values({
 		id: `app-${userId}`,
 		name: "test mcp client",
 		clientId,
-		redirectUrls: "https://example.com/callback",
-		type: "web",
+		redirectUris: JSON.stringify(["https://example.com/callback"]),
+
 		createdAt: now,
 		updatedAt: now,
 	});
 	await db.insert(oauthAccessToken).values({
 		id: `token-${userId}`,
-		accessToken: `at-${userId}`,
-		refreshToken: `rt-${userId}`,
-		accessTokenExpiresAt: new Date(now.getTime() + 3_600_000),
-		refreshTokenExpiresAt: new Date(now.getTime() + 604_800_000),
+		token: `at-${userId}`,
+		expiresAt: new Date(now.getTime() + 3_600_000),
 		clientId,
 		userId,
-		scopes: "openid profile",
+		scopes: JSON.stringify(["openid", "profile"]),
 		createdAt: now,
-		updatedAt: now,
 	});
 	await db.insert(oauthConsent).values({
 		id: `consent-${userId}`,
 		clientId,
 		userId,
-		scopes: "openid profile",
-		consentGiven: true,
+		scopes: JSON.stringify(["openid", "profile"]),
+
 		createdAt: now,
 		updatedAt: now,
 	});
