@@ -17,7 +17,7 @@
       "matchPackageNames": [
         "wrangler",
         "@cloudflare/vite-plugin",
-        "@cloudflare/vitest-pool-workers"
+        "@cloudflare/vitest-plugin"
       ],
       "groupName": "cloudflare workers toolchain",
       "automerge": false
