@@ -60,7 +60,7 @@
 		"@langfuse/tracing": "^6.0.0",
 		"@mcp-ui/server": "^6.1.0",
 		"@modelcontextprotocol/sdk": "^1.29.0",
-		"@opentelemetry/api": "^1.9.1",
+		"@opentelemetry/api": "^1.10.0",
 		"@opentelemetry/core": "^3.0.0",
 		"@opentelemetry/exporter-trace-otlp-http": "^0.302.0",
 		"@opentelemetry/sdk-trace-base": "^2.10.0",
