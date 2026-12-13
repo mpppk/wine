@@ -1,7 +1,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
-import { buildMcpServer } from "./server";
+import { withinRateLimit } from "#/lib/rate-limit";
+import { connectMcpServer } from "./server";
 import { MCP_TOOL_NAMES } from "./tool-registry";
 
 // **実の MCP SDK を通した経路**で、ツール登録の計装(tool-tracing.ts)がツールを壊して
@@ -15,13 +16,12 @@ import { MCP_TOOL_NAMES } from "./tool-registry";
 // トランスポートはメモリ内(InMemoryTransport)で、HTTP も OAuth も通さない。見たいのは
 // 「登録されたツールが列挙でき、呼べて、結果が返る」ことだけで、認証経路は別の層。
 
-async function connectClient(scopes?: readonly string[]) {
-	const server = buildMcpServer("test-user", scopes);
+async function connectClient(scopes?: readonly string[], userId = "test-user") {
 	const client = new Client({ name: "test", version: "1.0.0" });
 	const [clientTransport, serverTransport] =
 		InMemoryTransport.createLinkedPair();
 	await Promise.all([
-		server.connect(serverTransport),
+		connectMcpServer(serverTransport, userId, scopes),
 		client.connect(clientTransport),
 	]);
 	return client;
@@ -121,5 +121,45 @@ describe("buildMcpServer のスコープ絞り込み", () => {
 		// tools/list に無い = callTool の相手にならない
 		const { tools } = await client.listTools();
 		expect(tools.some((t) => t.name === "register_drunk_wine")).toBe(false);
+	});
+});
+
+describe("tools/call のレート制限", () => {
+	it.each([
+		["write", "register_drunk_wine", { name: "test" }],
+		["write", "update_drunk_wine", {}],
+		["write", "add_wine_tasting", {}],
+		["mcpAi", "ask_region", { region_id: "bourgogne", question: "地形は？" }],
+		["mcpRead", "list_aops", { region_id: "bourgogne" }],
+	] as const)(
+		"%s 枠を使い切ると %s を実行前に拒否",
+		async (bucket, name, args) => {
+			const id = crypto.randomUUID();
+			const client = await connectClient(undefined, id);
+			for (let n = 0; n < 10; n++) await withinRateLimit(bucket, id);
+			await expect(
+				client.callTool({ name, arguments: args }),
+			).rejects.toMatchObject({
+				code: -32029,
+				message: expect.stringContaining("上限"),
+			});
+			expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+			if (bucket !== "mcpRead")
+				expect(
+					(await client.callTool({ name: "list_wine_regions", arguments: {} }))
+						.isError,
+				).toBeFalsy();
+		},
+	);
+	it("接続をまたいで同じ利用者の読み取りを数え、他の利用者には影響しない", async () => {
+		const id = crypto.randomUUID();
+		const call = async (user: string) =>
+			(await connectClient(undefined, user)).callTool({
+				name: "list_wine_regions",
+				arguments: {},
+			});
+		for (let n = 0; n < 3; n++) expect((await call(id)).isError).toBeFalsy();
+		await expect(call(id)).rejects.toMatchObject({ code: -32029 });
+		expect((await call(crypto.randomUUID())).isError).toBeFalsy();
 	});
 });

@@ -147,10 +147,20 @@
 			"simple": { "limit": 30, "period": 60 }
 		},
 		{
-			// 任意URLへの外部fetch。送信リレーとして悪用されうるので最も厳しくする。
+			// 任意URLへの外部fetch。送信リレーとしての悪用を防ぐ。
 			"name": "RATE_LIMIT_FETCH_TITLE",
 			"namespace_id": "1003",
 			"simple": { "limit": 20, "period": 60 }
+		},
+		{
+			"name": "RATE_LIMIT_MCP_READ",
+			"namespace_id": "1004",
+			"simple": { "limit": 240, "period": 60 }
+		},
+		{
+			"name": "RATE_LIMIT_MCP_AI",
+			"namespace_id": "1005",
+			"simple": { "limit": 10, "period": 60 }
 		}
 	],
 	"env": {
@@ -231,6 +241,16 @@
 					"name": "RATE_LIMIT_FETCH_TITLE",
 					"namespace_id": "2003",
 					"simple": { "limit": 20, "period": 60 }
+				},
+				{
+					"name": "RATE_LIMIT_MCP_READ",
+					"namespace_id": "2004",
+					"simple": { "limit": 240, "period": 60 }
+				},
+				{
+					"name": "RATE_LIMIT_MCP_AI",
+					"namespace_id": "2005",
+					"simple": { "limit": 10, "period": 60 }
 				}
 			]
 		}

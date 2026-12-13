@@ -99,7 +99,16 @@ grep で実測済みの規則: `#/db` を runtime import するのは `lib/servi
 
 3 系統とも最終的に同じサービス層を呼ぶ。server fn の middleware と API ルートの認証は**別系統**なので混同しない。
 
-**書き込みのスロットルは共通のチョークポイントに配線してある**（#397）。server fn は `middleware.ts` の `authMiddleware`、API ルートは `form-api.ts` の `requireApiSession` が、それぞれ **userId をキー**に Cloudflare Workers の Rate Limiting バインディング（`src/lib/rate-limit.ts`）で判定する。**読み取りは絞らない**（1 画面が複数の server fn を並行に呼ぶため、読み取りまで数えると通常利用が先に上限へ当たる）。上限値は `wrangler.jsonc` の `ratelimits` が正で、**env ごとに再掲が必要**（トップレベル設定を継承しない）。
+**書き込みのスロットルは共通のチョークポイントに配線してある**（#397）。server fn は `middleware.ts` の `authMiddleware`、API ルートは `form-api.ts` の `requireApiSession` が、それぞれ **userId をキー**に Cloudflare Workers の Rate Limiting バインディング（`src/lib/rate-limit.ts`）で判定する。**Web の読み取りは絞らない**（1 画面が複数の server fn を並行に呼ぶため、読み取りまで数えると通常利用が先に上限へ当たる）。上限値は `wrangler.jsonc` の `ratelimits` が正で、**env ごとに再掲が必要**（トップレベル設定を継承しない）。
+
+| 入口 | なりすまし中の書き込み | スロットル | 管理操作の監査 |
+| --- | --- | --- | --- |
+| server fn | middleware で拒否 | 通常の書き込みと外部タイトル取得 | 管理操作は監査ログに記録 |
+| FormData API | requireApiSession で拒否 | 画像アップロードなど | 管理操作なし |
+| MCP | セッションとは独立した OAuth トークン。BAN を確認 | tools/call ごとにスコープで分類。書き込みは Web と共有し、読み取りと AI は独立 | 管理ツールなし |
+| better-auth HTTP | hooks.before で拒否（終了操作等を除く） | better-auth 独自の制限 | 生の管理 API は非公開 |
+
+MCP は SDK が分割した各リクエストを `connectMcpServer` で判定し、超過時は元の ID 付きで JSON-RPC エラー `-32029` を返す。接続・一覧取得はツール枠を使わない。
 
 > 🚨 **現状このスロットルは実環境で機能していない（#397 は未解決）**。デプロイ済みの `wine-preview` に対し、上限 30/60s の `POST /api/upload` を同一セッションで 45 回連続・80 並列で投げても **429 が 1 件も返らない**ことを実測した（2026-08-03）。`wrangler versions view` ではバインディングが配備済みと表示され、同じコードは miniflare 上では期待どおり 429 になる。原因は未特定。
 >

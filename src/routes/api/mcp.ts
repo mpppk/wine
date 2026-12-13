@@ -4,7 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { auth, mcpResource } from "#/lib/auth";
 import { logWarn } from "#/lib/logger";
 import { bannedResponse } from "#/lib/mcp/ban-guard";
-import { buildMcpServer } from "#/lib/mcp/server";
+import { connectMcpServer } from "#/lib/mcp/server";
 import { isUserBanned } from "#/lib/services/user-service";
 
 async function mcpHandler(req: Request) {
@@ -33,12 +33,11 @@ async function mcpHandler(req: Request) {
 	// トークンの付与スコープで登録ツールを出し分ける(Issue #549)。wine スコープを
 	// 含まない既存トークンは従来どおり全ツールを登録する(互換維持)。
 	const grantedScopes = (session.scopes ?? "").split(" ").filter(Boolean);
-	const server = buildMcpServer(session.userId, grantedScopes);
 	const transport = new WebStandardStreamableHTTPServerTransport({
 		sessionIdGenerator: undefined,
 		enableJsonResponse: true,
 	});
-	await server.connect(transport);
+	await connectMcpServer(transport, session.userId, grantedScopes);
 	return transport.handleRequest(req);
 }
 

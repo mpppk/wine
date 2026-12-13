@@ -45,7 +45,7 @@ import { logWarn } from "#/lib/logger";
 //
 // **この `withinRateLimit` が全経路の共通入口**(SSOT)。server function 側の
 // `src/server/middleware.ts` と API ルート側の `requireApiSession` は既にここを通る。
-// MCP(`/api/mcp`)を足すとき(#546)は、ここに新しい用途を足してツール側から呼ぶ——
+// MCP の tools/call も同じ入口を通る(#546)。
 // 経路ごとに判定を書き散らさない。
 
 /**
@@ -55,12 +55,14 @@ import { logWarn } from "#/lib/logger";
  * 実際の上限値は wrangler.jsonc の `ratelimits` が正。ここは対応付けだけを持つ。
  */
 export const RATE_LIMITERS = {
-	/** server function の書き込み全般。 */
+	/** server function と MCP の書き込み全般。 */
 	write: "RATE_LIMIT_WRITE",
 	/** 画像アップロード系 API ルート(R2 の書き込みを伴う)。 */
 	upload: "RATE_LIMIT_UPLOAD",
-	/** 任意URLへの外部fetch(参考リンクのタイトル取得)。外部への送信リレーになるため最も厳しい。 */
+	/** 任意URLへの外部fetch(参考リンクのタイトル取得)。外部への送信リレーになるため厳しくする。 */
 	fetchTitle: "RATE_LIMIT_FETCH_TITLE",
+	mcpRead: "RATE_LIMIT_MCP_READ",
+	mcpAi: "RATE_LIMIT_MCP_AI",
 } as const satisfies Record<string, keyof Cloudflare.Env>;
 
 export type RateLimiterName = keyof typeof RATE_LIMITERS;
@@ -82,12 +84,13 @@ function limiterFor(name: RateLimiterName): RateLimit | undefined {
 	// バインディングの解決はバンドラ/ランタイムの実装に依存する部分があり、動的参照だと
 	// 環境によって undefined になりうる。ここが undefined でも設計上は素通しに倒れるため、
 	// 「設定はあるのに効かない」状態が黙って成立してしまう(実際にプレビューで踏んだ)。
-	const limiter =
-		name === "write"
-			? env.RATE_LIMIT_WRITE
-			: name === "upload"
-				? env.RATE_LIMIT_UPLOAD
-				: env.RATE_LIMIT_FETCH_TITLE;
+	const limiter = {
+		write: env.RATE_LIMIT_WRITE,
+		upload: env.RATE_LIMIT_UPLOAD,
+		fetchTitle: env.RATE_LIMIT_FETCH_TITLE,
+		mcpRead: env.RATE_LIMIT_MCP_READ,
+		mcpAi: env.RATE_LIMIT_MCP_AI,
+	}[name];
 	if (!limiter) {
 		if (!warnedMissing.has(binding)) {
 			warnedMissing.add(binding);
