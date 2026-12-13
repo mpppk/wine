@@ -17,38 +17,44 @@ function wrapper({ children }: { children: ReactNode }) {
 	return <CommandPaletteProvider>{children}</CommandPaletteProvider>;
 }
 
+function Page() {
+	usePaletteCommand({
+		id: "map.ask-ai",
+		label: "AIに質問",
+		run: () => {},
+	});
+	return null;
+}
+
+function Palette({ commands }: { commands: string[][] }) {
+	const { pageCommands } = useCommandPalette();
+	commands.push(pageCommands.map((c) => c.id));
+	return null;
+}
+
+function App({
+	showPage,
+	commands,
+}: {
+	commands: string[][];
+	showPage: boolean;
+}) {
+	return (
+		<CommandPaletteProvider>
+			{showPage && <Page />}
+			<Palette commands={commands} />
+		</CommandPaletteProvider>
+	);
+}
+
 describe("usePaletteCommand", () => {
 	it("マウント中だけコマンドがパレットに載る", () => {
 		const commands: string[][] = [];
 
-		function Page() {
-			usePaletteCommand({
-				id: "map.ask-ai",
-				label: "AIに質問",
-				run: () => {},
-			});
-			return null;
-		}
-
-		function Palette() {
-			const { pageCommands } = useCommandPalette();
-			commands.push(pageCommands.map((c) => c.id));
-			return null;
-		}
-
-		function App({ showPage }: { showPage: boolean }) {
-			return (
-				<CommandPaletteProvider>
-					{showPage && <Page />}
-					<Palette />
-				</CommandPaletteProvider>
-			);
-		}
-
-		const { rerender } = render(<App showPage />);
+		const { rerender } = render(<App commands={commands} showPage />);
 		expect(commands.at(-1)).toEqual(["map.ask-ai"]);
 
-		rerender(<App showPage={false} />);
+		rerender(<App commands={commands} showPage={false} />);
 		expect(commands.at(-1)).toEqual([]);
 	});
 
