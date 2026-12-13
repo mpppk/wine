@@ -1323,7 +1323,8 @@ async function adoptBatchPhotosForWines(
 		// 複製の計画を先に立てる。1枚のバッチ写真が複数銘柄へ複製されるのが普通で、
 		// put の総バイトは `attachImportBatchPhotoKeys` の関門で数えたぶんを上回りうる
 		// ため、put の前に総バイトを確定させてクォータ判定を通す必要がある。
-		const plans: { rowId: string; sourceKey: string; box: PhotoBox | null }[] = [];
+		const plans: { rowId: string; sourceKey: string; box: PhotoBox | null }[] =
+			[];
 		for (const row of rows) {
 			// 既に写真がある = 適切な写真か web 画像で手当て済み(前2段)。触らない。
 			// 子テーブル・旧列のどちらかにあれば済みとみなす(二重化の両方を見る)。
@@ -1347,7 +1348,7 @@ async function adoptBatchPhotosForWines(
 						!!source.key,
 				)
 				.slice(0, MAX_PHOTOS_PER_ENTRY);
-			for (const {key:sourceKey,box} of selected) {
+			for (const { key: sourceKey, box } of selected) {
 				plans.push({ rowId: row.id, sourceKey, box });
 			}
 		}
@@ -1360,12 +1361,13 @@ async function adoptBatchPhotosForWines(
 			),
 		);
 		const copies: {
-			rowId: string; box: PhotoBox | null;
+			rowId: string;
+			box: PhotoBox | null;
 			source: { bytes: ArrayBuffer; contentType: string };
 		}[] = [];
 		for (const plan of plans) {
 			const source = sources.get(plan.sourceKey);
-			if (source) copies.push({ rowId: plan.rowId, box:plan.box, source });
+			if (source) copies.push({ rowId: plan.rowId, box: plan.box, source });
 		}
 		if (copies.length === 0) return;
 		// ユーザあたり写真総バイト上限(#397)。複製は新規の R2 put なので実バイトで
@@ -1376,7 +1378,10 @@ async function adoptBatchPhotosForWines(
 			copies.reduce((total, copy) => total + copy.source.bytes.byteLength, 0),
 		);
 
-		const newPhotosByRow = new Map<string, {key:string;box:PhotoBox|null}[]>();
+		const newPhotosByRow = new Map<
+			string,
+			{ key: string; box: PhotoBox | null }[]
+		>();
 		for (const { rowId, source, box } of copies) {
 			// **参照ではなく複製**を持たせる(理由はこの関数の JSDoc)。
 			const key = buildWinePhotoKey(
@@ -1391,13 +1396,13 @@ async function adoptBatchPhotosForWines(
 			putKeys.push(key);
 			const list = newPhotosByRow.get(rowId);
 			if (list) {
-				list.push({key,box});
+				list.push({ key, box });
 			} else {
-				newPhotosByRow.set(rowId, [{key,box}]);
+				newPhotosByRow.set(rowId, [{ key, box }]);
 			}
 		}
 		for (const [rowId, newPhotos] of newPhotosByRow) {
- const newKeys = newPhotos.map(photo=>photo.key);
+			const newKeys = newPhotos.map((photo) => photo.key);
 			updates.push(
 				// 子テーブルへの二重化(#645)。同じ batch なので D1 全失敗時は
 				// R2 の複製ごと巻き戻る(下の catch が putKeys を掃除する)。
