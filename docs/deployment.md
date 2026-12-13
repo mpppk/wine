@@ -49,6 +49,9 @@ deploy command の末尾で `scripts/smoke.sh` を走らせ、**デプロイし�
 
 ### Vite と Wrangler の設定
 
+Workers Builds の Node.js は `.node-version` で24系を指定する。Vite plugin v2 が
+`cloudflare.config.ts` を直接読み込むため、Node.js 22.16 ではビルドできない。
+
 `wrangler.jsonc` を本番・プレビュー共通の設定元とする。Vite plugin v2 はこのファイルを
 直接読まないため、`cloudflare.config.ts` で開発用のバインディングとキューを変換する。
 新しい種類のバインディングを追加したらこの変換も更新する。
