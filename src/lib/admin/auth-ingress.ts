@@ -1,24 +1,13 @@
 import { auth } from "#/lib/auth";
 import { logWarn } from "#/lib/logger";
-import { blockedAdminAuthResponse } from "./blocked-auth-paths";
+import { isPublicAuthPath } from "./auth-policy";
 
-/**
- * `/api/auth/*` の HTTP 入口の実体(#543)。
- * `src/routes/api/auth/$.ts` の catch-all(GET/POST 両方)と workers 回帰テストが
- * この1関数を通す。生 admin エンドポイントの塞ぎ判定は `blocked-auth-paths.ts`
- * に寄せ、ここでの分岐は「塞ぐ/転送」の2択だけにする。
- *
- * アプリの管理操作(`src/server/admin.ts` → `auth.api.*` 直接呼び出し)は HTTP を
- * 経由しないため、この関門の影響を受けない。
- */
+/** /api/auth/* の GET・POST 共通の入口。未審査の経路は公開しない。 */
 export function handleAuthRequest(
 	request: Request,
 ): Response | Promise<Response> {
-	const blocked = blockedAdminAuthResponse(request);
-	if (!blocked) return auth.handler(request);
-	logWarn("blocked raw admin auth endpoint", {
-		path: new URL(request.url).pathname,
-		method: request.method,
-	});
-	return blocked;
+	const path = new URL(request.url).pathname;
+	if (isPublicAuthPath(path)) return auth.handler(request);
+	logWarn("blocked auth endpoint", { method: request.method });
+	return new Response("Not Found", { status: 404 });
 }

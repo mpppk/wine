@@ -7,22 +7,12 @@ import {
 import { stripe } from "@better-auth/stripe";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import {
-	APIError,
-	createAuthEndpoint,
-	createAuthMiddleware,
-	getSessionFromCtx,
-	isAPIError,
-} from "better-auth/api";
+import { createAuthEndpoint, isAPIError } from "better-auth/api";
 import { admin } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { drizzle } from "drizzle-orm/d1";
 import * as authSchema from "#/db/auth-schema";
-import {
-	IMPERSONATION_READONLY_MESSAGE,
-	isImpersonatedSession,
-	needsImpersonationCheck,
-} from "#/lib/admin/impersonation";
+import { authBefore } from "#/lib/admin/auth-policy";
 import {
 	labelEngineKeySchema,
 	reasoningEffortKeySchema,
@@ -46,7 +36,6 @@ import {
 	cleanupAfterUserDelete,
 	cleanupBeforeUserDelete,
 } from "#/lib/services/user-deletion-service";
-import { isOwnAvatarImage, userNameSchema } from "#/lib/user-profile";
 
 // サブスク状態(status/periodEnd)の D1 同期は Stripe webhook(/api/auth/stripe/webhook)が
 // 唯一の経路。シークレット未設定だと全 webhook が署名検証で落ち続け、決済してもプレミアムが
@@ -223,74 +212,7 @@ export const auth = betterAuth({
 	// なりすまし中の管理者が対象ユーザの名前・アバター・サブスクを書き換えられ、
 	// 退会させることまでできてしまう。
 	hooks: {
-		before: createAuthMiddleware(async (ctx) => {
-			// #633: Force consent on the initial GET/POST only. The provider re-dispatches
-			// authorize internally after signed login/consent with authorizeSettings.
-			if (ctx.path === "/oauth2/authorize" && !("authorizeSettings" in ctx)) {
-				const post = ctx.method === "POST";
-				const params = post ? ctx.body : ctx.query;
-				const forced = {
-					...params,
-					prompt: "consent",
-					resource: params?.resource ?? mcpResource,
-				};
-				return { context: post ? { body: forced } : { query: forced } };
-			}
-			// 判定は #/lib/admin/impersonation に集約(3系統で条件をドリフトさせない)。
-			// 読み取り・許可パス(なりすまし終了/サインアウト)はセッションを引かずに抜ける。
-			if (!needsImpersonationCheck(ctx.method ?? "GET", ctx.path)) return;
-			// サインイン/サインアップ等の未認証 POST では null になり、そのまま通る。
-			const session = await getSessionFromCtx(ctx).catch(() => null);
-			if (!isImpersonatedSession(session)) {
-				// #636: image/name はハンドラ直結でアプリ側 zod を通らないため、
-				// /update-user と /sign-up/email の body をここで検証する。
-				// 他パスは触らない(なりすまし判定の前段 needsImpersonationCheck が
-				// 書き込みPOSTだけを通すため、対象はPOSTの2経路に限られる)。
-				if (ctx.path === "/update-user" || ctx.path === "/sign-up/email") {
-					const body: unknown = (ctx as unknown as { body?: unknown }).body;
-					if (body && typeof body === "object") {
-						const record = body as Record<string, unknown>;
-						if ("name" in record) {
-							const parsed = userNameSchema.safeParse(record.name);
-							if (!parsed.success) {
-								throw new APIError("BAD_REQUEST", {
-									message:
-										parsed.error.issues[0]?.message ??
-										"名前を確認してください。",
-								});
-							}
-						}
-						if ("image" in record) {
-							const image = record.image;
-							if (image !== undefined && image !== null) {
-								if (ctx.path === "/sign-up/email") {
-									// 新規登録フォームは画像を送らない。外部URLの持ち込み口を塞ぐ。
-									throw new APIError("BAD_REQUEST", {
-										message: "プロフィール画像は登録後に設定してください。",
-									});
-								}
-								// /api/upload が返した自分のアバター配信パスだけを通す。
-								// session は上で取得済みのため取り直さない。
-								const userId = session?.user?.id;
-								if (
-									typeof userId !== "string" ||
-									!isOwnAvatarImage(image, userId)
-								) {
-									throw new APIError("BAD_REQUEST", {
-										message:
-											"プロフィール画像はアップロードした画像のみ設定できます。",
-									});
-								}
-							}
-						}
-					}
-				}
-				return;
-			}
-			throw new APIError("FORBIDDEN", {
-				message: IMPERSONATION_READONLY_MESSAGE,
-			});
-		}),
+		before: authBefore(mcpResource),
 	},
 	// ユーザ削除時に D1 の外(Stripe・R2)へ残るものを後始末する(#252)。
 	//
