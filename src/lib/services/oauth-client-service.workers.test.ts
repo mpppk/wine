@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { db } from "#/db";
-import { oauthApplication } from "#/db/auth-schema";
+import { oauthClient } from "#/db/auth-schema";
 import { getOAuthClientSummary } from "./oauth-client-service";
 
 // 同意画面に出すクライアント情報の取得(#399)を実D1で検証する。
@@ -15,13 +15,13 @@ async function registerClient(overrides: {
 }): Promise<string> {
 	seq += 1;
 	const clientId = `client-${seq}`;
-	await db.insert(oauthApplication).values({
+	await db.insert(oauthClient).values({
 		id: `app-${seq}`,
 		name: overrides.name ?? "Test Client",
 		clientId,
 		clientSecret: "super-secret-value",
-		redirectUrls: overrides.redirectUrls,
-		type: "web",
+		redirectUris: JSON.stringify(overrides.redirectUrls.split(",")),
+
 		disabled: overrides.disabled ?? false,
 		createdAt: new Date(),
 		updatedAt: new Date(),

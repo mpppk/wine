@@ -95,7 +95,7 @@ grep で実測済みの規則: `#/db` を runtime import するのは `lib/servi
 |---|---|---|
 | `src/server/*.ts`（server fn） | `src/server/middleware.ts` の 3 ミドルウェア | 通常の RPC（JSON シリアライズ可能な入出力） |
 | `src/routes/api/*`（API ルート） | ハンドラ内で `auth.api.getSession({ headers })` を自前実行 | バイナリ（FormData: 写真・ラベル解析・アバター）、公開 JSON、R2 配信、better-auth 委譲 |
-| `src/lib/mcp/tools.ts`（MCP ツール） | `/api/mcp` の `withMcpAuth`（OAuth Bearer → セッション） | MCP クライアント向け |
+| `src/lib/mcp/tools.ts`（MCP ツール） | `/api/mcp` の `auth.api.verifyWineToken`（OAuth Bearer → セッション） | MCP クライアント向け |
 
 3 系統とも最終的に同じサービス層を呼ぶ。server fn の middleware と API ルートの認証は**別系統**なので混同しない。
 
@@ -221,6 +221,8 @@ grep で実測済みの規則: `#/db` を runtime import するのは `lib/servi
 - **補償処理そのものの失敗で元例外をマスクしない**: 補償を `try/catch` で包み、失敗したら両方の例外を 1 行のログ（`err` + `originalErr`）に残して**元例外を rethrow** する（`refundReservationOnFailure`・`redeemExtensionCode`。#158 / #248）。
 
 ### MCP サーバー（`src/lib/mcp/`）
+
+Better Auth 1.7 への更新時は、既存の MCP クライアントで接続を解除し、同じ `/api/mcp` に再接続して動的登録と同意をやり直す。旧テーブルはデプロイの切替中に旧 Worker が参照するため残す。旧トークンの移植は行わない。新しい認可サーバーの issuer は `/api/auth` で、登録・認可・トークン交換は `/api/auth/oauth2/` 配下。ログインと同意では `oauthProviderClient` が署名付きクエリを引き継ぐ。アクセストークンは D1 で管理し、リクエストごとに有効性と対象リソースを検証する。管理画面での解除時はアクセストークン、更新トークン、同意を一括削除する。
 
 - `/api/mcp` は Streamable HTTP・ステートレス・POST のみ。**リクエストごとに `buildMcpServer(userId, scopes)` と transport を新規生成**する（SDK が再利用を禁止）。`scopes` はトークンの付与スコープで、`tool-registry.ts` の許可集合で登録ツールを出し分ける。OAuth 2.1 は better-auth の `mcp` プラグインが担い、ディスカバリは `src/routes/[.]well-known/` の 2 ルート（サイトルート直下必須）。
 - ツール追加のルール: 入力スキーマは `schemas.ts` に zod の **raw shape**（`z.object()` で包まない）として置きランタイム非依存を保つ / ペイロードのキーは MCP 境界では snake_case（サービス層の camelCase との変換は `tools.ts` が単一情報源）/ ID 参照はサービス呼び出し前に静的マスタで存在検証 / 結果は `ok()` / `err()` ヘルパで統一 / URL は `env.BETTER_AUTH_URL` 起点の絶対 URL。

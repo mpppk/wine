@@ -19,7 +19,7 @@
 		"check:migrations": "bun scripts/check-destructive-migrations.mjs",
 		"check:duplicate": "jscpd src --format typescript,tsx --min-lines 5 --min-tokens 50 --ignore '**/routeTree.gen.ts' --ignore '**/worker-configuration.d.ts' --threshold 2.5",
 		"check:unused": "knip",
-		"check:audit": "bun audit --audit-level=high --ignore=GHSA-965c-763c-88jm --ignore=GHSA-r4xp-prcw-77qf --ignore=GHSA-q84f-53jg-9ppm",
+		"check:audit": "bun audit --audit-level=high",
 		"check:deploy": "wrangler deploy --dry-run",
 		"check:deploy:preview": "CLOUDFLARE_ENV=preview vite build && CLOUDFLARE_ENV=preview wrangler deploy --dry-run",
 		"typecheck": "tsc",
@@ -52,7 +52,9 @@
 		"ws": "8.23.1"
 	},
 	"dependencies": {
-		"@better-auth/stripe": "~1.6.23",
+		"@better-auth/mcp": "^1.7.30",
+		"@better-auth/oauth-provider": "^1.7.30",
+		"@better-auth/stripe": "^1.7.30",
 		"@cloudflare/vite-plugin": "^1.45.0",
 		"@langfuse/client": "^6.0.0",
 		"@langfuse/otel": "^6.0.0",
@@ -78,7 +80,7 @@
 		"@tanstack/react-router-ssr-query": "^1.167.3",
 		"@tanstack/react-start": "^1.168.60",
 		"ai": "^7.0.55",
-		"better-auth": "~1.6.14",
+		"better-auth": "^1.7.30",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",

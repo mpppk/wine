@@ -46,7 +46,7 @@ function LoginPage() {
 		if (result.error) {
 			setError(result.error.message ?? "Sign in failed");
 		} else {
-			await router.navigate({ to: "/" });
+			if (!result.data.redirect) await router.navigate({ to: "/" });
 		}
 	};
 

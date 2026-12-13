@@ -1,13 +1,20 @@
 import { env, waitUntil } from "cloudflare:workers";
+import { mcp } from "@better-auth/mcp";
+import {
+	type ActiveAccessTokenPayload,
+	getOAuthProviderApi,
+} from "@better-auth/oauth-provider";
 import { stripe } from "@better-auth/stripe";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import {
 	APIError,
+	createAuthEndpoint,
 	createAuthMiddleware,
 	getSessionFromCtx,
+	isAPIError,
 } from "better-auth/api";
-import { admin, mcp } from "better-auth/plugins";
+import { admin } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { drizzle } from "drizzle-orm/d1";
 import * as authSchema from "#/db/auth-schema";
@@ -68,6 +75,67 @@ if (secretProblem) {
 
 const resetMail = passwordResetMailConfig(env);
 export const isPasswordResetAvailable = resetMail !== undefined;
+
+// D1-backed opaque tokens let an administrator revoke a grant immediately.
+export const mcpResource = new URL("/api/mcp", env.BETTER_AUTH_URL).href;
+const scopes = [
+	"openid",
+	"profile",
+	"email",
+	"offline_access",
+	...MCP_WINE_SCOPE_LIST,
+];
+const provider = mcp({
+	resource: mcpResource,
+	loginPage: "/login",
+	consentPage: "/oauth/consent",
+	disableJwtPlugin: true,
+	grantTypes: ["authorization_code", "refresh_token"],
+	allowDynamicClientRegistration: true,
+	allowUnauthenticatedClientRegistration: true,
+	// MCP clients use public DCR. No user-facing client/resource administration.
+	clientPrivileges: () => false,
+	resourcePrivileges: () => false,
+	clientRegistrationRequirePKCE: true,
+	clientRegistrationDefaultApplicationType: "infer",
+	scopes,
+	clientRegistrationDefaultScopes: scopes,
+	refreshTokenReuseInterval: 0,
+});
+const mcpVerification = {
+	id: "wine-mcp-verification",
+	endpoints: {
+		verifyWineToken: createAuthEndpoint(
+			"/wine/verify-token",
+			{ method: "GET", metadata: { SERVER_ONLY: true } },
+			async (ctx) => {
+				const token = ctx.headers
+					?.get("authorization")
+					?.match(/^Bearer ([^ ]+)$/i)?.[1];
+				if (!token) return null;
+				let claims: ActiveAccessTokenPayload;
+				try {
+					claims = await getOAuthProviderApi(
+						ctx,
+						provider.options,
+					).requireActiveAccessToken(token);
+				} catch (error) {
+					if (isAPIError(error)) return null;
+					throw error;
+				}
+				const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+				if (
+					typeof claims.scope !== "string" ||
+					!claims.sub ||
+					claims.cnf ||
+					!audiences.includes(mcpResource)
+				)
+					return null;
+				return { userId: claims.sub, scopes: claims.scope };
+			},
+		),
+	},
+};
 
 export const auth = betterAuth({
 	// **バインディングから明示的に渡す**。省略すると better-auth は `process.env` 経由で
@@ -156,27 +224,17 @@ export const auth = betterAuth({
 	// 退会させることまでできてしまう。
 	hooks: {
 		before: createAuthMiddleware(async (ctx) => {
-			// #633: MCP の authorize は常に同意画面を経由させる。クライアントの
-			// prompt 申告に依存せずサーバ側で consent を強制する。未ログイン時は
-			// oidc_login_prompt Cookie にこの query がそのまま保存され、ログイン後の
-			// 再開も同じ query で動くため、authorize 時点での強制で両方に効く。
-			if (ctx.path === "/mcp/authorize") {
-				const query = ctx.query as Record<string, unknown> | null | undefined;
-				if (query && query.prompt !== "consent") {
-					const forced = { ...query, prompt: "consent" };
-					// before フックの query 書換は return { context: { query } } で
-					// 伝搬させる(dispatch が defu で internalContext へマージする)。
-					// 共有参照への直接代入も併せて行い、参照共有の有無に依存しない。
-					try {
-						(ctx as unknown as { query: unknown }).query = forced;
-					} catch {
-						// read-only の場合は return のマージに任せる。
-					}
-					return { context: { query: forced } };
-				}
-				// 既に consent の場合は何もしない(そのまま同意経路へ)。
-				// なりすまし判定は GET のため対象外なので、ここで抜ける。
-				return;
+			// #633: Force consent on the initial GET/POST only. The provider re-dispatches
+			// authorize internally after signed login/consent with authorizeSettings.
+			if (ctx.path === "/oauth2/authorize" && !("authorizeSettings" in ctx)) {
+				const post = ctx.method === "POST";
+				const params = post ? ctx.body : ctx.query;
+				const forced = {
+					...params,
+					prompt: "consent",
+					resource: params?.resource ?? mcpResource,
+				};
+				return { context: post ? { body: forced } : { query: forced } };
 			}
 			// 判定は #/lib/admin/impersonation に集約(3系統で条件をドリフトさせない)。
 			// 読み取り・許可パス(なりすまし終了/サインアウト)はセッションを引かずに抜ける。
@@ -352,38 +410,8 @@ export const auth = betterAuth({
 				}),
 			},
 		}),
-		// OAuth 2.1 provider for MCP clients (Claude Code / Desktop etc.).
-		mcp({
-			loginPage: "/login",
-			oidcConfig: {
-				loginPage: "/login",
-				consentPage: "/oauth/consent",
-				// MCP clients register themselves via RFC 7591 dynamic registration.
-				allowDynamicClientRegistration: true,
-				// #633: PKCE(S256)をサーバ側で必須にする。動的登録が無認証で開放
-				// されているため、PKCE 無しだと認可コード横取りでトークンを奪える。
-				// plain は許可しない(mcp プラグイン既定の false を明示)。
-				requirePKCE: true,
-				allowPlainCodeChallengeMethod: false,
-				// MCPツール絞り込み用の権限スコープ(Issue #549)。一覧の正は
-				// tool-registry.ts の MCP_WINE_SCOPE_LIST で、ここは参照するだけ
-				// (スコープ名の二重管理にしない)。scopes は認可時の要求検証
-				// (未知スコープは invalid_scope で発行自体されない)に、
-				// metadata.scopes_supported は protected-resource メタデータの
-				// 広告に使う。defaultScope は変えない(無要求の既存クライアントの
-				// 付与を変えないため。wine スコープ無しのトークンは従来どおり全許可)。
-				scopes: [...MCP_WINE_SCOPE_LIST],
-				metadata: {
-					scopes_supported: [
-						"openid",
-						"profile",
-						"email",
-						"offline_access",
-						...MCP_WINE_SCOPE_LIST,
-					],
-				},
-			},
-		}),
+		provider,
+		mcpVerification,
 		// 管理画面(ユーザ管理)用。role="admin" のユーザのみ管理APIを利用可能。
 		// 初回の admin 付与は wrangler d1 execute の手動 UPDATE で行う(PR参照)。
 		admin({

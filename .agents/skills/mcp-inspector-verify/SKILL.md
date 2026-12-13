@@ -56,8 +56,8 @@ v2 は 401 の `WWW-Authenticate` からディスカバリ〜DCR〜認可リダ�
 ```
 initialize → 401 (WWW-Authenticate: Bearer resource_metadata="…")
 → /.well-known/oauth-protected-resource/api/mcp (404) → /.well-known/oauth-protected-resource (200)
-→ /.well-known/oauth-authorization-server (200)
-→ POST /api/auth/mcp/register (redirect_uris: http://localhost:6274/oauth/callback) → 201
+→ /.well-known/oauth-authorization-server/api/auth (200)
+→ POST /api/auth/oauth2/register (redirect_uris: http://localhost:6274/oauth/callback) → 201
 → /oauth/consent → Allow → /oauth/callback?code=… → Connected
 ```
 
@@ -76,7 +76,7 @@ initialize → 401 (WWW-Authenticate: Bearer resource_metadata="…")
   "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
-トークンを自前で取るなら同一 Cookie セッションで: サインアップ `POST /api/auth/sign-up/email`（`Origin: http://localhost:3000` 必須、無いと 403 `MISSING_OR_NULL_ORIGIN`）→ DCR `POST /api/auth/mcp/register`（`token_endpoint_auth_method: "none"`）→ authorize `GET /api/auth/mcp/authorize`（PKCE `S256`）→ token `POST /api/auth/mcp/token`（form, `grant_type=authorization_code` ＋ `code_verifier`）。
+トークンを自前で取るなら同一 Cookie セッションで: サインアップ `POST /api/auth/sign-up/email`（`Origin: http://localhost:3000` 必須、無いと 403 `MISSING_OR_NULL_ORIGIN`）→ DCR `POST /api/auth/oauth2/register`（`token_endpoint_auth_method: "none"`）→ authorize `GET /api/auth/oauth2/authorize`（PKCE `S256`）→ 同意画面の署名付きクエリを oauth_query として `POST /api/auth/oauth2/consent`（accept: true）→ token `POST /api/auth/oauth2/token`（form, `grant_type=authorization_code` ＋ `code_verifier`）。
 
 ## Tools タブ
 
