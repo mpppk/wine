@@ -6,6 +6,7 @@ import {
 import { labelJobMessageSchema } from "#/lib/ai/label-job";
 import { enforceBodyLimit } from "#/lib/http/body-limit";
 import { logError, logInfo } from "#/lib/logger";
+import { sentryDataCollection } from "#/lib/observability/sentry-data";
 import { resolveServerEnvironment } from "#/lib/observability/sentry-envelope";
 import { reportServerException } from "#/lib/observability/server-exception";
 import { withSpan } from "#/lib/observability/span";
@@ -59,23 +60,7 @@ export default Sentry.withSentry(
 		// トレースは入れない(無料枠を最も速く食う)。`tracesSampleRate` を指定しない
 		// のが「オフ」の意味で、0 を渡すとトランザクションを全捨てする設定になる。
 		//
-		// `dataCollection` オブジェクトを渡すと**未指定カテゴリは寛容な既定値**
-		// (userInfo: true / cookies: true / httpBodies: 全種類)に切り替わる
-		// (docs.sentry.io の Options 参照)。`{ userInfo: false }` だけでは逆に
-		// クッキーやボディが送られるようになるため、クライアント側の
-		// `sendDefaultPii: false`(sentry-client.ts)と同じ水準まで全カテゴリを
-		// 明示的に閉じる。ワイン写真・メールを扱うアプリなので PII を自動収集しない。
-		dataCollection: {
-			userInfo: false,
-			cookies: false,
-			httpHeaders: { request: false, response: false },
-			httpBodies: [],
-			urlQueryParams: false,
-			genAI: { inputs: false, outputs: false },
-			graphQL: { document: false, variables: false },
-			databaseQueryData: false,
-			stackFrameVariables: false,
-		},
+		dataCollection: sentryDataCollection,
 	}),
 	{
 		fetch,

@@ -5,6 +5,7 @@ import {
 	makeFetchTransport,
 } from "@sentry/react";
 import type { ErrorReporter } from "./client-error";
+import { sentryDataCollection } from "./sentry-data";
 
 // Sentry の設定と初期化。**このファイルだけが `@sentry/react` を import する**
 // (Issue #381)。client-error.ts から動的 import され、DSN が設定された環境でのみ
@@ -33,7 +34,7 @@ export function setupSentry(dsn: string): ErrorReporter {
 		release: import.meta.env.VITE_SENTRY_RELEASE || undefined,
 		// IPアドレス・Cookie等を自動で付けない。ワイン写真・メールを扱うアプリなので
 		// 既定を明示的に閉じる
-		sendDefaultPii: false,
+		dataCollection: sentryDataCollection,
 		// **この設定が本命**。通信が死んでいる状態で起きたエラーを IndexedDB に貯め、
 		// オンライン復帰後に送る。#379 の失敗モード(レスポンスが返らない)では、
 		// これが無いとエラー報告そのものも届かない
