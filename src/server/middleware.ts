@@ -16,7 +16,7 @@ import {
 	TooManyRequestsError,
 	UnauthorizedError,
 } from "#/lib/errors";
-import { logInfo, logWarn } from "#/lib/logger";
+import { logError, logInfo, logWarn } from "#/lib/logger";
 import { reportServerException } from "#/lib/observability/server-exception";
 import { withinRateLimit } from "#/lib/rate-limit";
 
@@ -26,7 +26,7 @@ import { withinRateLimit } from "#/lib/rate-limit";
 // そこで認証失敗は 401/403 を明示し、ハンドラ(サービス層)が投げる HttpError も
 // この境界で対応するステータスへ写す。
 //
-// 加えて、HttpError 以外(=想定外の 5xx)はこの1箇所で構造化ログに残す。全 server
+// 加えて、5xx の HttpError と想定外の例外はこの1箇所で構造化ログに残す。全 server
 // function がこのミドルウェアを通るため、新機能(billing/credit/ai 等)の想定外失敗も
 // 呼び出し側に手を入れず userId 付きで Workers Logs から追跡できる(#156)。
 //
@@ -44,7 +44,10 @@ async function runWithHttpStatus<T>(
 		return await next();
 	} catch (e) {
 		if (e instanceof HttpError) {
-			// 想定内の 4xx。ステータスだけ写してログは出さない(障害シグナルを薄めない)。
+			// 4xx は記録せず、サービスが明示した 5xx は障害として残す。
+			if (e.status >= 500) {
+				logError("server fn failed", { ...ctx, status: e.status, err: e });
+			}
 			// message は UI に出る文言であり、クライアントが文言で種別を判定している
 			// 経路もある(#255 の UNAUTHORIZED_MESSAGE 等)ため、そのまま通す。
 			setResponseStatus(e.status);

@@ -2,7 +2,7 @@
 // サービス層(#/lib)・サーバ層(#/server)・MCP のどこからでも throw でき、
 // 呼び出し境界で HTTPステータスや外部公開可否の判断に使える。
 
-/** HTTPステータスを伴うエラー。server function の境界で 4xx へ写す。 */
+/** HTTPステータスを伴うエラー。server function の境界で対応するステータスへ写す。 */
 export class HttpError extends Error {
 	readonly status: number;
 	constructor(status: number, message: string) {
