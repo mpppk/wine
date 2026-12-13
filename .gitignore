@@ -27,3 +27,4 @@ screenshots/
 *.tfstate.*
 *.tfvars
 crash.log
+.cloudflare/
