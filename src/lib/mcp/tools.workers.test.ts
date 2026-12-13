@@ -308,6 +308,28 @@ function writeHandler(
 	return t.handler;
 }
 
+describe("wine:register による登録", () => {
+	it("認可ユーザーのセラーに新規記録を作り、既存の記録への操作は公開しない", async () => {
+		const userId = await freshWriteUser();
+		const tools = collectWriteTools(userId, ["wine:register"]);
+		expect([...tools.keys()]).toEqual(["register_drunk_wine"]);
+
+		const result = await writeHandler(
+			tools,
+			"register_drunk_wine",
+		)({
+			name: "Dot 登録テスト",
+			drank_on: "2026-12-12",
+		});
+		expect(result.isError).toBeFalsy();
+		const { entry } = result.structuredContent as unknown as EntryPayload;
+		expect(entry.id).toBeTruthy();
+		expect(entry.status).toBe("finished");
+		expect(entry.last_drank_on).toBe("2026-12-12");
+		expect(entry.tasting_count).toBe(1);
+	});
+});
+
 describe("register_drunk_wine の後方互換", () => {
 	it("旧クライアントの呼び方(name + drank_on/rating/memo)で飲用記録が1件できる", async () => {
 		const userId = await freshWriteUser();
