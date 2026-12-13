@@ -47,10 +47,15 @@ deploy command の末尾で `scripts/smoke.sh` を走らせ、**デプロイし�
   URL を差し替えるだけで、そのURLは bot 保護等でCIから到達できないことがある（CLAUDE.md 参照）
 - 一過性の 5xx・伝播中の揺らぎは `scripts/smoke.sh` の `curl --retry` が吸収する
 
-### トリガー設定
+### Vite と Wrangler の設定
 
-Workers Builds の build / deploy command はダッシュボード（Settings > Build）にのみ保存され、
-`wrangler.jsonc` などリポジトリのファイルには保存できない。現在の設定は以下。
+`wrangler.jsonc` を本番・プレビュー共通の設定元とする。Vite plugin v2 はこのファイルを
+直接読まないため、`cloudflare.config.ts` で開発用のバインディングとキューを変換する。
+新しい種類のバインディングを追加したらこの変換も更新する。
+`bun run build` は Vite の出力（`.cloudflare/output/v1/workers/default`）に対応する
+Wrangler 設定を生成し、`.wrangler/deploy/config.json` から参照させる。
+デプロイ前には必ず対象環境で `bun run build` を実行する。`vite build` 単体では
+リダイレクトが更新されない。プレビュー用ビルドでは `CLOUDFLARE_ENV=preview` を指定する。
 
 ### トリガー設定
 
@@ -89,7 +94,7 @@ Workers Builds の build / deploy command はダッシュボード（Settings > 
   build / deploy command 自体には現れないので、ダッシュボードのビルド環境変数として設定されている
   （`wrangler.jsonc` の `env.preview` を選ばせるスイッチで、無いとトップレベル設定＝本番 `wine` を
   指してしまう）。ローカルで同じことをする `package.json` の `deploy:preview` は
-  `CLOUDFLARE_ENV=preview vite build && CLOUDFLARE_ENV=preview wrangler versions upload` と
+  `CLOUDFLARE_ENV=preview bun run build && CLOUDFLARE_ENV=preview wrangler versions upload` と
   コマンド内に直接書いており、**表のコマンドだけを手元で再現すると本番 env でビルドされる**点に注意。
   設定場所（コマンド内 / ビルド環境変数）を変えたときは、この節と `package.json` の両方を更新する。
 - マイグレーションは冪等（適用済みの連番 SQL はスキップ）なので、プレビュー共通 DB に複数トリガーから

@@ -4,6 +4,7 @@
 	// spike-label-usage.ts は src/ を import するので、グラフに入れないと
 	// ai/config.ts 等の export が誤って「未使用」になる。
 	"entry": [
+		"cloudflare.config.ts",
 		"scripts/spike-label-usage.ts",
 		"scripts/generate-vapid-keys.mjs",
 		"scripts/backfill-batch-photos-to-wines.ts",

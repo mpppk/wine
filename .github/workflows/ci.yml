@@ -174,7 +174,7 @@ jobs:
       # 旧 @cloudflare/vite-plugin が生成する dist/server/wrangler.json の legacy_env を
       # 新 CLI が拒否した)。dry-run は生成された設定を実際に読んでバンドル・バインディングを
       # 解決するが、アップロードはしないため認証情報を必要としない。
-      # 本番は直前の Build 成果物(dist/)をそのまま検証し、preview は CLOUDFLARE_ENV=preview で
+      # 本番は直前の Build 成果物(.cloudflare/output/)をそのまま検証し、preview は CLOUDFLARE_ENV=preview で
       # 再ビルドしてから検証する(env ごとに vars/バインディングが異なるため)。
       - name: Verify deploy config (production, dry-run)
         run: bun run check:deploy

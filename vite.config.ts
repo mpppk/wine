@@ -11,7 +11,7 @@ import { defineConfig } from "vite";
 // `bun run build` / `check:deploy` が通り、Cloudflare Workers Builds(トークン有り)
 // でだけアップロードが走る、という形にする。
 //
-// アップロード後にソースマップは dist から削除する。**公開配信すると誰でも
+// アップロード後にソースマップはビルド成果物から削除する。**公開配信すると誰でも
 // クライアントの原文を読めてしまう**ため、Sentry に置くだけにする。
 const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN;
 const uploadsSourceMaps = Boolean(sentryAuthToken);
@@ -26,7 +26,11 @@ const config = defineConfig({
 	build: { sourcemap: uploadsSourceMaps ? "hidden" : false },
 	plugins: [
 		devtools(),
-		cloudflare({ viteEnvironment: { name: "ssr" } }),
+		cloudflare({
+			types: { generate: false },
+			persistState: { path: ".wrangler/state" },
+			viteEnvironment: { name: "ssr" },
+		}),
 		tailwindcss(),
 		tanstackStart(),
 		viteReact(),
@@ -40,12 +44,12 @@ const config = defineConfig({
 						// ビルド情報を Sentry へ送る既定の計測はオフにする(こちらから出す
 						// データは収集イベントだけに限る)
 						telemetry: false,
-						// **アップロード後に必ず消す**。マップが dist に残ると静的アセットとして
+						// **アップロード後に必ず消す**。マップが配信先に残ると静的アセットとして
 						// 公開配信され、誰でもクライアントの原文を読めてしまう。アップロードが
 						// 失敗した場合も削除される(症状は「そのリリースだけ復元できない」に留まり、
 						// 公開されるより安全な側に倒れる)
 						sourcemaps: {
-							filesToDeleteAfterUpload: ["./dist/**/*.map"],
+							filesToDeleteAfterUpload: ["./.cloudflare/output/**/*.map"],
 						},
 					}),
 				]
