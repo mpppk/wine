@@ -23,6 +23,7 @@ import type { PhotoKind } from "#/lib/ai/wine-list-extraction";
 import { appendWineNote, NOTE_SECTION_LABELS } from "#/lib/drunk-wine/note";
 import {
 	buildWinePhotoKey,
+	MAX_PHOTO_BYTES,
 	MAX_PHOTOS_PER_ENTRY,
 	photoExtForMime,
 	resolveStoredPhotoMime,
@@ -55,6 +56,7 @@ import {
 } from "#/lib/import-batch/schema";
 import { logInfo, logWarn } from "#/lib/logger";
 import { MAX_PHOTOS_PER_IMPORT_BATCH } from "#/lib/place/schema";
+import { assertEntryQuota, assertPhotoQuota } from "#/lib/quotas";
 import {
 	assertOwnsEncounterRefs,
 	assertValidRefs,
@@ -180,6 +182,13 @@ const WEB_PHOTO_FETCH_CONCURRENCY = 4;
  * キーは呼び出し側が採番済みの `drunkWineId` に紐づくので、**エントリの INSERT より前**に
  * 呼んで、返ったキーを `photo_keys` に載せる。
  *
+ * **ユーザあたり写真総バイト上限(#397)は fetch・put の前に数える**。取り込む枚数は
+ * ここで確定済みで、1枚の実バイトは `fetchRemotePhoto` が `MAX_PHOTO_BYTES` で
+ * 保証するため、枚数 × 1枚上限で保守的に見積もる(実サイズが小さくても超過側に
+ * 倒す。D1 の既存ぶんの見積もりと同じ流儀)。超過は 409 で登録全体を断り、
+ * fetch も put もしないので R2 に残骸は残らない。`bulkRegisterFromScan` の呼び出し側で
+ * 個別に足さず、この R2 put 層に寄せる(将来の呼び出し元が増えても漏れない)。
+ *
  * **失敗は握りつぶす**。写真が取れなかった銘柄は `saveImportBatchPhotos` が一括登録の
  * 写真へ退避する(要件の3段目)ので、ここで例外にすると「写真のせいで登録が失敗する」
  * ことになる。取得の検証(https のみ・実バイトのMIME判定・サイズ上限)は
@@ -194,6 +203,9 @@ async function adoptWebPhotos(
 ): Promise<Map<string, AdoptedWebPhoto>> {
 	const adopted = new Map<string, AdoptedWebPhoto>();
 	const targets = requests.slice(0, MAX_WEB_PHOTOS_PER_IMPORT);
+	if (targets.length > 0) {
+		await assertPhotoQuota(userId, targets.length * MAX_PHOTO_BYTES);
+	}
 	for (let i = 0; i < targets.length; i += WEB_PHOTO_FETCH_CONCURRENCY) {
 		const chunk = targets.slice(i, i + WEB_PHOTO_FETCH_CONCURRENCY);
 		const results = await Promise.all(
@@ -300,6 +312,9 @@ export async function bulkRegisterFromScan(
 	for (const [index, item] of input.items.entries()) {
 		if (item.wine) newWineIds.set(index, crypto.randomUUID());
 	}
+	// ユーザあたり件数上限(#397)。createDrunkWine と同じ関門を通す(一括登録は
+	// エントリを直接 INSERT するため、ここで抑えないと上限を素通りする)。
+	await assertEntryQuota(userId, newWineIds.size);
 	// 解析が見つけた web 画像を取り込む。D1 へ書く前に済ませて、取れたぶんだけ
 	// photo_keys に載せる(取れなかった銘柄は2段階目でバッチ写真へ退避する)。
 	const webPhotos = await adoptWebPhotos(
@@ -514,15 +529,51 @@ export async function bulkRegisterFromScan(
 }
 
 /**
+ * 「登録後に編集された」の判定閾値。同一INSERT文内で created_at / updated_at に
+ * 付く誤差(通常1ms未満)を編集扱いしないための余白で、`listImportBatches` の
+ * editedEntries と `undoImportBatch` のガードが**同じ値**を見る(どちらかにしか
+ * 無いと「警告が出たのに通る/出ないのに弾かれる」になる)。
+ */
+const EDITED_ENTRY_THRESHOLD_MS = 1000;
+
+/** 編集済みと判定されたバッチ由来エントリの識別情報。 */
+export interface EditedBatchEntry {
+	id: string;
+	name: string;
+}
+
+/**
+ * 編集済み判定の単一チョークポイント(Issue #432)。`updated_at > created_at + 閾値` の
+ * 推定で、「編集していないのに警告が出る」方向の誤検知はありうる(集計キャッシュの
+ * 再計算でも updated_at は動く)。誤検知側に倒すのは「消してしまう」より「止める」
+ * ほうが害が小さいため。真の編集追跡(操作ログ)は要スキーマ変更なので採らない。
+ */
+function isEditedEntry(createdAt: Date, updatedAt: Date): boolean {
+	return updatedAt.getTime() > createdAt.getTime() + EDITED_ENTRY_THRESHOLD_MS;
+}
+
+/** 409 の message の先頭。UIが文言で種別を判定するための目印(#255と同じ流儀)。 */
+export const EDITED_BATCH_CONFLICT_MARKER = "登録後に編集された銘柄";
+
+/** `undoImportBatch` の追加入力。編集済みを含む取り消しへの明示的な同意。 */
+export interface UndoImportBatchOptions {
+	/**
+	 * 編集済みエントリを含むバッチを取り消すための明示的な同意。未指定/偽なら
+	 * 編集済みがある時点で409で拒否する。未編集バッチでは値は見ない。
+	 */
+	force?: boolean;
+}
+
+/**
  * 一括登録バッチの取り消し(Issue #363 案A)。
  *
  * **登録直後の完了導線からのみ呼ばれる、という前提はもう成立しない**。#385 が
  * 一括登録の履歴画面(`/cellar/import/history`)から**恒常的に**取り消せるようにした
  * ため、「取り消しが呼ばれる時点で他の操作が挟まっていない」とは限らない
  * (この JSDoc は以前その前提で「登録後にユーザが編集した銘柄をどう扱うか」の論点を
- * 回避していると書いていたが、実態と乖離していた。#393)。編集済みエントリの扱いは
- * 未決の論点のままで、現状の防波堤はクライアント側の確認ダイアログの警告だけ
- * (`ImportBatchSummary.hasEditedEntries` が材料)。サーバ側は無条件に削除する。
+ * 回避していると書いていたが、実態と乖離していた。#393)。Issue #432 で決着し、
+ * 編集済みエントリを含むバッチの取り消しは `force: true` が無ければ409で拒否する
+ * (下記の関門。材料は `ImportBatchSummary.editedEntries`)。
  *
  * 削除対象は **このバッチで新規作成されたエントリ**(drunk_wine.batch_id が
  * このバッチのもの)のみ。「既存エントリに体験記録が増えただけ」のものは
@@ -540,10 +591,17 @@ export async function bulkRegisterFromScan(
  * 不要ならユーザが deletePlace で個別に消せる)。バッチ写真
  * (import_batch.photo_keys)はエントリ写真とは別物でどの削除経路も掃除しない
  * ため、ここで明示的に消す(サムネイルは保存していないので thumb 分は不要)。
+ *
+ * **編集済みエントリを含むバッチは `force: true` が無ければ409で拒否する**
+ * (Issue #432 案1「force 必須化」の関門)。以前はサーバ側が無条件に削除し、
+ * 防波堤はクライアントの確認ダイアログの警告文だけだった。ガードは経路ごとに
+ * 書かずこの関数に置く——server fn(`src/server/place.ts`)からも直接呼ばれるため、
+ * ここが唯一のチョークポイントになる。
  */
 export async function undoImportBatch(
 	userId: string,
 	batchId: string,
+	options?: UndoImportBatchOptions,
 ): Promise<{ deletedCount: number }> {
 	const [batch] = await db
 		.select({ photoKeys: importBatch.photoKeys })
@@ -552,10 +610,38 @@ export async function undoImportBatch(
 	if (!batch) throw new NotFoundError("Batch not found");
 
 	const createdRows = await db
-		.select({ id: drunkWine.id, photoKeys: drunkWine.photoKeys })
+		.select({
+			id: drunkWine.id,
+			name: drunkWine.name,
+			photoKeys: drunkWine.photoKeys,
+			createdAt: drunkWine.createdAt,
+			updatedAt: drunkWine.updatedAt,
+		})
 		.from(drunkWine)
 		.where(and(eq(drunkWine.batchId, batchId), eq(drunkWine.userId, userId)));
 	const createdIds = new Set(createdRows.map((row) => row.id));
+
+	// force 必須化の関門(Issue #432)。削除文を積む前に判定し、拒否時は**何も
+	// 書かずに**409で返す(部分的な削除が残らない)。対象はこのバッチで新規作成
+	// されたエントリのみ——既存エントリへの体験記録の追加は「編集」ではない
+	// (取り消すと記録だけが消えて元の銘柄は残るため、force の対象外)。
+	const editedEntries: EditedBatchEntry[] = createdRows
+		.filter((row) => isEditedEntry(row.createdAt, row.updatedAt))
+		.map((row) => ({ id: row.id, name: row.name }));
+	if (editedEntries.length > 0 && !options?.force) {
+		logWarn("import batch undo blocked: edited entries", {
+			userId,
+			batchId,
+			editedCount: editedEntries.length,
+		});
+		throw new ConflictError(
+			`${EDITED_BATCH_CONFLICT_MARKER}(${editedEntries.length}件: ${editedEntries
+				.map((e) => e.name)
+				.join(
+					"、",
+				)})が含まれているため取り消せませんでした。取り消すと編集内容も失われます。破棄して取り消す場合は確認のうえ再実行してください(APIを直接利用している場合は force: true を付けてください)。`,
+		);
+	}
 
 	// バッチが足した体験記録の付き先を拾う。1項目=1行(drank は指定次第)なので、
 	// drank で分けず batch_id でまとめて拾う。**集計の再計算漏れは「取り消したのに数値が戻らない」という形で
@@ -696,8 +782,14 @@ export interface ImportBatchSummary {
 	 * 新規作成エントリのいずれかが登録後に編集されている(updatedAt が createdAt より
 	 * 1秒以上後。同一INSERT文内の誤差を編集扱いしないための閾値)。取り消すと編集内容も
 	 * 失われるため、一覧・確認ダイアログで警告する材料に使う(Issue #380 の未確定の論点)。
+	 * 判定は `isEditedEntry` が単一情報源で、`undoImportBatch` の409ガードと同じ定義。
 	 */
 	hasEditedEntries: boolean;
+	/**
+	 * 編集済みと判定された新規作成エントリの識別情報(Issue #432)。空配列なら編集済み
+	 * なし。確認ダイアログで「どの銘柄が編集済みか」を示す材料にする(最小限の表示)。
+	 */
+	editedEntries: EditedBatchEntry[];
 }
 
 const IMPORT_BATCH_HISTORY_LIMIT = 50;
@@ -732,16 +824,22 @@ export async function listImportBatches(
 	if (batches.length === 0) return [];
 
 	const ids = batches.map((b) => b.id);
-	const [createdStats, encounterStats] = await Promise.all([
+	// 新規作成エントリは行単位で引き、件数と編集済み一覧をJSで畳む。編集済み判定は
+	// `isEditedEntry` に寄せ、`undoImportBatch` の409ガードと定義を共有する
+	// (SQLのCASE式に別途書くと閾値がドリフトする)。
+	const [createdRows, encounterStats] = await Promise.all([
 		db
 			.select({
 				batchId: drunkWine.batchId,
-				createdCount: sql<number>`count(*)`,
-				editedCount: sql<number>`sum(case when ${drunkWine.updatedAt} > ${drunkWine.createdAt} + 1000 then 1 else 0 end)`,
+				id: drunkWine.id,
+				name: drunkWine.name,
+				createdAt: drunkWine.createdAt,
+				updatedAt: drunkWine.updatedAt,
 			})
 			.from(drunkWine)
-			.where(and(eq(drunkWine.userId, userId), inArray(drunkWine.batchId, ids)))
-			.groupBy(drunkWine.batchId),
+			.where(
+				and(eq(drunkWine.userId, userId), inArray(drunkWine.batchId, ids)),
+			),
 		// 1銘柄に日付ごとの記録が複数付きうる(#712)ので、記録の数と銘柄の数を
 		// 分けて数える。日付の範囲も同じ集計で引く(履歴の「○日に見かけた」)。
 		db
@@ -762,11 +860,22 @@ export async function listImportBatches(
 			.groupBy(wineEncounter.batchId),
 	]);
 
-	const createdByBatch = new Map(
-		createdStats
-			.filter((r): r is typeof r & { batchId: string } => r.batchId != null)
-			.map((r) => [r.batchId, r]),
-	);
+	const createdByBatch = new Map<
+		string,
+		{ createdCount: number; editedEntries: EditedBatchEntry[] }
+	>();
+	for (const row of createdRows) {
+		if (row.batchId == null) continue;
+		const group = createdByBatch.get(row.batchId) ?? {
+			createdCount: 0,
+			editedEntries: [],
+		};
+		group.createdCount += 1;
+		if (isEditedEntry(row.createdAt, row.updatedAt)) {
+			group.editedEntries.push({ id: row.id, name: row.name });
+		}
+		createdByBatch.set(row.batchId, group);
+	}
 	const encounterByBatch = new Map(
 		encounterStats
 			.filter((r): r is typeof r & { batchId: string } => r.batchId != null)
@@ -775,7 +884,8 @@ export async function listImportBatches(
 
 	return batches.map((b) => {
 		const created = createdByBatch.get(b.id);
-		const createdCount = Number(created?.createdCount ?? 0);
+		const createdCount = created?.createdCount ?? 0;
+		const editedEntries = created?.editedEntries ?? [];
 		const encounters = encounterByBatch.get(b.id);
 		const encounterCount = Number(encounters?.encounterCount ?? 0);
 		const wineCount = Number(encounters?.wineCount ?? 0);
@@ -790,6 +900,8 @@ export async function listImportBatches(
 			createdCount,
 			matchedCount: Math.max(0, wineCount - createdCount),
 			encounterCount,
+			hasEditedEntries: editedEntries.length > 0,
+			editedEntries,
 			encounterDateRange:
 				encounters?.firstOccurredOn && encounters.lastOccurredOn
 					? {
@@ -797,7 +909,6 @@ export async function listImportBatches(
 							to: encounters.lastOccurredOn,
 						}
 					: null,
-			hasEditedEntries: Number(created?.editedCount ?? 0) > 0,
 		};
 	});
 }
@@ -1078,6 +1189,14 @@ export async function saveImportBatchPhotos(
 	// 受け入れ可否は**R2へ書く前**に確かめる(後で拒否すると孤児オブジェクトの掃除が要る)。
 	// 同じ検証を最後の attach でもう一度通るが、その往復1回より孤児の方が高く付く。
 	await assertImportBatchAcceptsPhotos(userId, batchId, photos.length);
+	// ユーザあたり写真総バイト上限(#397)の早期ゲート。バッチ写真も R2 に残るので
+	// 実バイトで数える(クォータの SSOT は `#/lib/quotas`)。権威ある判定は
+	// `attachImportBatchPhotoKeys` が両入口まとめて行うが、R2 へ書く前に弾ければ
+	// put と巻き戻しが要らない。
+	await assertPhotoQuota(
+		userId,
+		photos.reduce((total, photo) => total + photo.bytes.byteLength, 0),
+	);
 
 	const putKeys: string[] = [];
 	try {
@@ -1179,6 +1298,14 @@ async function assertImportBatchAcceptsPhotos(
  * (`saveImportBatchPhotos`)も、解析ジョブから引き継いだ回
  * (`adoptImportBatchPhotoKeys`)も、必ずここを通る。
  *
+ * **ユーザあたり写真総バイト上限(#397)の権威ある関門**でもある。載せるキーの実バイトは
+ * 経路によって未知(引き継ぎは既存R2オブジェクトの参照)のため、枚数 × 1枚上限で
+ * 保守的に見積もる(D1 の既存ぶんの見積もりと同じ流儀。載った後の見積もりと一致する
+ * ため、境界での拒否は誤爆ではなくモデルの一貫性)。`saveImportBatchPhotos` の R2
+ * 書き込み前検査(実バイト)は早期ゲートで、ここが両入口を束ねる最終判定になる。
+ * 超過は 409 で、D1 は更新しない。up 経路の put 済みキーは呼び出し側が巻き戻す
+ * (`saveImportBatchPhotos` の attach-failed 掃除)。
+ *
  * **銘柄への複製(#473 の3段目)をここに置くのが肝**。以前は写真のアップロード経路
  * だけが複製を呼んでいて、ジョブから引き継いだ回(手元に `File` が無い回)は
  * 銘柄の `photo_keys` が空のままだった——レビュー画面には写真が出ているのに、
@@ -1191,6 +1318,10 @@ async function attachImportBatchPhotoKeys(
 	keys: string[],
 ): Promise<ImportBatchEntry> {
 	await assertImportBatchAcceptsPhotos(userId, batchId, keys.length);
+	// ユーザあたり写真総バイト上限(#397)。バッチに写真が載る唯一の関門なので、
+	// ここで抑えれば引き継ぎ経路も素通りしない(クォータの SSOT は `#/lib/quotas`)。
+	// D1 更新の前なので、拒否しても R2 に残骸は残らない。
+	await assertPhotoQuota(userId, keys.length * MAX_PHOTO_BYTES);
 	const [row] = await db
 		.update(importBatch)
 		.set({ photoKeys: keys })
@@ -1285,6 +1416,11 @@ async function adoptBatchPhotosForWines(
 			return loaded;
 		};
 
+		// 複製の計画を先に立てる。1枚のバッチ写真が複数銘柄へ複製されるのが普通で、
+		// put の総バイトは `attachImportBatchPhotoKeys` の関門で数えたぶんを上回りうる
+		// ため、put の前に総バイトを確定させてクォータ判定を通す必要がある。
+		const plans: { rowId: string; sourceKey: string; box: PhotoBox | null }[] =
+			[];
 		for (const row of rows) {
 			// 既に写真がある = 適切な写真か web 画像で手当て済み(前2段)。触らない。
 			// 子テーブル・旧列のどちらかにあれば済みとみなす(二重化の両方を見る)。
@@ -1298,7 +1434,7 @@ async function adoptBatchPhotosForWines(
 				row.photoBoxes,
 				batchPhotoKeys.length,
 			);
-			const sources = encounterPhotoIndexes(row)
+			const selected = encounterPhotoIndexes(row)
 				.map((index) => ({
 					key: batchPhotoKeys[index],
 					box: photoBoxForIndex(boxes, index),
@@ -1308,25 +1444,60 @@ async function adoptBatchPhotosForWines(
 						!!source.key,
 				)
 				.slice(0, MAX_PHOTOS_PER_ENTRY);
-			if (sources.length === 0) continue;
-			const newPhotos: { key: string; box: PhotoBox | null }[] = [];
-			for (const { key: sourceKey, box } of sources) {
-				const source = await readSource(sourceKey);
-				if (!source) continue;
-				// **参照ではなく複製**を持たせる(理由はこの関数の JSDoc)。
-				const key = buildWinePhotoKey(
-					userId,
-					row.id,
-					crypto.randomUUID(),
-					source.contentType,
-				);
-				await env.AVATARS.put(key, source.bytes, {
-					httpMetadata: { contentType: source.contentType },
-				});
-				putKeys.push(key);
-				newPhotos.push({ key, box });
+			for (const { key: sourceKey, box } of selected) {
+				plans.push({ rowId: row.id, sourceKey, box });
 			}
-			if (newPhotos.length === 0) continue;
+		}
+		if (plans.length === 0) return;
+		// 読み出せない写真(許可外の contentType・回収済み)は諦める。ここで落とすので
+		// 下の put 対象は実体のあるものだけになる。
+		await Promise.all(
+			[...new Set(plans.map((plan) => plan.sourceKey))].map((key) =>
+				readSource(key),
+			),
+		);
+		const copies: {
+			rowId: string;
+			box: PhotoBox | null;
+			source: { bytes: ArrayBuffer; contentType: string };
+		}[] = [];
+		for (const plan of plans) {
+			const source = sources.get(plan.sourceKey);
+			if (source) copies.push({ rowId: plan.rowId, box: plan.box, source });
+		}
+		if (copies.length === 0) return;
+		// ユーザあたり写真総バイト上限(#397)。複製は新規の R2 put なので実バイトで
+		// 数える。put の前に弾けば残骸は残らない。超過は外側の catch が握りつぶし、
+		// バッチ写真の保存自体は成功として返す(この関数の JSDoc)。
+		await assertPhotoQuota(
+			userId,
+			copies.reduce((total, copy) => total + copy.source.bytes.byteLength, 0),
+		);
+
+		const newPhotosByRow = new Map<
+			string,
+			{ key: string; box: PhotoBox | null }[]
+		>();
+		for (const { rowId, source, box } of copies) {
+			// **参照ではなく複製**を持たせる(理由はこの関数の JSDoc)。
+			const key = buildWinePhotoKey(
+				userId,
+				rowId,
+				crypto.randomUUID(),
+				source.contentType,
+			);
+			await env.AVATARS.put(key, source.bytes, {
+				httpMetadata: { contentType: source.contentType },
+			});
+			putKeys.push(key);
+			const list = newPhotosByRow.get(rowId);
+			if (list) {
+				list.push({ key, box });
+			} else {
+				newPhotosByRow.set(rowId, [{ key, box }]);
+			}
+		}
+		for (const [rowId, newPhotos] of newPhotosByRow) {
 			const newKeys = newPhotos.map((photo) => photo.key);
 			updates.push(
 				// 子テーブルへの二重化(#645)。同じ batch なので D1 全失敗時は
@@ -1335,7 +1506,7 @@ async function adoptBatchPhotosForWines(
 				db.insert(winePhoto).values(
 					buildWinePhotoValues(
 						userId,
-						row.id,
+						rowId,
 						newPhotos.map((photo) => ({
 							key: photo.key,
 							kind: "bottle" as PhotoKind,
@@ -1352,7 +1523,7 @@ async function adoptBatchPhotosForWines(
 						photoKeys: newKeys,
 						photoKinds: newKeys.map(() => "bottle" as PhotoKind),
 					})
-					.where(and(eq(drunkWine.id, row.id), eq(drunkWine.userId, userId))),
+					.where(and(eq(drunkWine.id, rowId), eq(drunkWine.userId, userId))),
 			);
 		}
 		if (updates.length === 0) return;

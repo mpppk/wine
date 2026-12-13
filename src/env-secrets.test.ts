@@ -17,6 +17,8 @@ import { describe, expect, it } from "vitest";
 
 const SECRET_KEYS = [
 	"BETTER_AUTH_SECRET",
+	"RESEND_API_KEY",
+	"PASSWORD_RESET_FROM",
 	"STRIPE_SECRET_KEY",
 	"STRIPE_WEBHOOK_SECRET",
 	"CAMPAIGN_EXTENSION_CODES",
