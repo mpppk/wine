@@ -21,3 +21,7 @@
   # ACAO が無いと fetch が CORS で弾かれ、ベースマップだけが出て AOP ポリゴンが
   # 1つも描画されない(#194)。公開の静的データなので * でよい。
   Access-Control-Allow-Origin: *
+
+# Muse の接続手順をブラウザと外部クライアントが日本語で読めるようにする。
+/muse.txt
+  Content-Type: text/plain; charset=utf-8
