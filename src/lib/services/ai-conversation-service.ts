@@ -1037,6 +1037,7 @@ export async function sendAiChatMessage(
 		if (e instanceof ConflictError) throw e;
 		if (e instanceof HttpError) throw e;
 		logWarn("ai chat inference failed", {
+			err: e,
 			userId,
 			conversationId,
 			runId,
@@ -1310,6 +1311,8 @@ export async function retryAiChatRun(
 		if (e instanceof ConflictError) throw e;
 		if (e instanceof HttpError) throw e;
 		logWarn("ai chat retry failed", {
+			err: e,
+			errorKind: kind,
 			userId,
 			conversationId: conv.id,
 			runId,

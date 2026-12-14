@@ -4,6 +4,7 @@ import { IMPERSONATION_READONLY_MESSAGE } from "#/lib/admin/impersonation";
 import {
 	BadRequestError,
 	ForbiddenError,
+	HttpError,
 	INTERNAL_ERROR_MESSAGE,
 	NotFoundError,
 	TOO_MANY_REQUESTS_MESSAGE,
@@ -15,7 +16,7 @@ import {
 // server function 境界(middleware.ts)の写像を固定する。
 //
 // docs/architecture.md の「server fn のテストは書かない」は"薄い1行委譲"を前提にした方針で、
-// このファイルはそれに当たらない。runWithHttpStatus は HttpError→4xx の写像と、想定外例外の
+// このファイルはそれに当たらない。runWithHttpStatus は HttpError→HTTP ステータス の写像と、想定外例外の
 // 構造化ログという判断を持つ。ここが壊れると 4xx が再び 500 に混ざり(#153)、Workers Logs の
 // 障害シグナルが希釈される(#156)。全 server function がこの1箇所を通るため、影響は全経路に及ぶ。
 //
@@ -168,6 +169,28 @@ describe("authMiddleware", () => {
 		// 正常系ではステータスを触らない(既定の 200 のまま)
 		expect(hooks.statuses).toEqual([]);
 	});
+
+	it.each([500, 503])(
+		"HttpError %i は文言とステータスを保ち、原因を一度だけ記録する",
+		async (status) => {
+			hooks.session = sessionFor({ id: "u42" });
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const thrown = new HttpError(status, "一時的に利用できません");
+			await expect(runAuth({ next: throwingNext(thrown) })).rejects.toBe(
+				thrown,
+			);
+			expect(hooks.statuses).toEqual([status]);
+			expect(error).toHaveBeenCalledTimes(1);
+			expect(loggedLine(error)).toMatchObject({
+				level: "error",
+				msg: "server fn failed",
+				status,
+				userId: "u42",
+				path: "/_serverFn/quiz.saveAnswer",
+				err: "HttpError: 一時的に利用できません",
+			});
+		},
+	);
 
 	it("ハンドラの HttpError は対応する 4xx へ写し、ログは出さない", async () => {
 		hooks.session = sessionFor();
