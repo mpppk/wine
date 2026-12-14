@@ -24,7 +24,7 @@ import {
 } from "#/lib/drunk-wine/filter";
 import { buildAopStatusMap, hasMixedAopStatus } from "#/lib/drunk-wine/status";
 import { requireAuthBeforeLoad } from "#/lib/route-guard";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import { getAop, listAops, listRegions } from "#/lib/wine/service";
 import { listDrunkWines } from "#/server/drunk-wine";
 
@@ -49,7 +49,7 @@ function AopWinePanel({
 	onClose,
 }: {
 	aopNameJa: string;
-	entries: DrunkWineEntry[];
+	entries: CellarEntry[];
 	/** 未指定なら閉じるボタンを出さない(モバイルはシートのハンドルで閉じる) */
 	onClose?: () => void;
 }) {

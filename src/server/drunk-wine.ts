@@ -20,7 +20,7 @@ import {
 	updateWineEncounterInput,
 } from "#/lib/place/schema";
 import * as alreadyRecordedService from "#/lib/services/already-recorded-service";
-import * as drunkWineService from "#/lib/services/drunk-wine-service";
+import * as cellarService from "#/lib/services/drunk-wine-service";
 import * as photoFingerprintService from "#/lib/services/photo-fingerprint-service";
 import { authMiddleware } from "./middleware";
 
@@ -36,7 +36,7 @@ export const createDrunkWine = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
 	.validator(createDrunkWineWithSightingInput)
 	.handler(({ data, context }) =>
-		drunkWineService.createDrunkWine(context.user.id, data),
+		cellarService.createCellarEntry(context.user.id, data),
 	);
 
 export const updateDrunkWine = createServerFn({ method: "POST" })
@@ -45,14 +45,14 @@ export const updateDrunkWine = createServerFn({ method: "POST" })
 	// 空配列で「取得済みを消す」こともできる。形の定義は `drunkWineReferenceInputs`。
 	.validator(updateDrunkWineInput.extend(drunkWineReferenceInputs))
 	.handler(({ data, context }) =>
-		drunkWineService.updateDrunkWine(context.user.id, data),
+		cellarService.updateCellarEntry(context.user.id, data),
 	);
 
 export const deleteDrunkWine = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
 	.validator(z.object({ id: entryId }))
 	.handler(({ data, context }) =>
-		drunkWineService.deleteDrunkWine(context.user.id, data.id),
+		cellarService.deleteCellarEntry(context.user.id, data.id),
 	);
 
 // 一覧のチェックボックス選択からのまとめ削除(Issue #363 案B)。上限(BULK_DELETE_MAX)は
@@ -61,7 +61,7 @@ export const deleteDrunkWines = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
 	.validator(deleteDrunkWinesInput)
 	.handler(({ data, context }) =>
-		drunkWineService.deleteDrunkWines(context.user.id, data.ids),
+		cellarService.deleteCellarEntries(context.user.id, data.ids),
 	);
 
 // 一覧はページネーション付き(#254)。地図は全ピンが要るので limit を渡さない。
@@ -77,7 +77,7 @@ export const listDrunkWines = createServerFn({ method: "GET" })
 			.optional(),
 	)
 	.handler(({ data, context }) =>
-		drunkWineService.listDrunkWines(context.user.id, data ?? {}),
+		cellarService.listCellarEntries(context.user.id, data ?? {}),
 	);
 
 /**
@@ -88,7 +88,7 @@ export const listDrunkWinesByAop = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
 	.validator(z.object({ aopId: drunkWineFields.aopId.unwrap() }))
 	.handler(({ data, context }) =>
-		drunkWineService.listDrunkWinesByAop(context.user.id, data.aopId),
+		cellarService.listCellarEntriesByAop(context.user.id, data.aopId),
 	);
 
 /**
@@ -101,14 +101,14 @@ export const countCellarFilters = createServerFn({ method: "GET" })
 		z.object({ placeId: z.string().min(1).max(80).optional() }).optional(),
 	)
 	.handler(({ data, context }) =>
-		drunkWineService.countCellarFilters(context.user.id, data ?? {}),
+		cellarService.countCellarFilters(context.user.id, data ?? {}),
 	);
 
 export const getDrunkWine = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
 	.validator(z.object({ id: entryId }))
 	.handler(({ data, context }) =>
-		drunkWineService.getDrunkWine(context.user.id, data.id),
+		cellarService.getCellarEntry(context.user.id, data.id),
 	);
 
 // ---- 体験記録(Issue #606) -------------------------------------------------
@@ -121,7 +121,7 @@ export const listWineEncounters = createServerFn({ method: "GET" })
 	.middleware([authMiddleware])
 	.validator(z.object({ drunkWineId: entryId }))
 	.handler(({ data, context }) =>
-		drunkWineService.listWineEncounters(context.user.id, data.drunkWineId),
+		cellarService.listWineEncounters(context.user.id, data.drunkWineId),
 	);
 
 export const addWineEncounter = createServerFn({ method: "POST" })
@@ -131,7 +131,7 @@ export const addWineEncounter = createServerFn({ method: "POST" })
 	.validator(createWineEncounterInput.extend({ drunkWineId: entryId }))
 	.handler(({ data, context }) => {
 		const { drunkWineId, ...encounter } = data;
-		return drunkWineService.addWineEncounter(
+		return cellarService.addWineEncounter(
 			context.user.id,
 			drunkWineId,
 			encounter,
@@ -142,14 +142,14 @@ export const updateWineEncounter = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
 	.validator(updateWineEncounterInput)
 	.handler(({ data, context }) =>
-		drunkWineService.updateWineEncounter(context.user.id, data),
+		cellarService.updateWineEncounter(context.user.id, data),
 	);
 
 export const deleteWineEncounter = createServerFn({ method: "POST" })
 	.middleware([authMiddleware])
 	.validator(z.object({ id: entryId }))
 	.handler(({ data, context }) =>
-		drunkWineService.deleteWineEncounter(context.user.id, data.id),
+		cellarService.deleteWineEncounter(context.user.id, data.id),
 	);
 
 /** 「飲んだ」ボタン。飲用記録の追加と status='finished' を1操作で行う。 */
@@ -158,7 +158,7 @@ export const markWineDrunk = createServerFn({ method: "POST" })
 	.validator(z.object({ id: entryId, ...wineTastingFields }))
 	.handler(({ data, context }) => {
 		const { id, ...tasting } = data;
-		return drunkWineService.markWineDrunk(context.user.id, id, tasting);
+		return cellarService.markWineDrunk(context.user.id, id, tasting);
 	});
 
 // ---- 「同じ日に記録済み」の材料(#706) --------------------------------------

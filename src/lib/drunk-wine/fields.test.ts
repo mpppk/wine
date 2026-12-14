@@ -238,7 +238,7 @@ describe("collectWineTastingPatch", () => {
 });
 
 describe("toSnakeEntry", () => {
-	// サービス層の DrunkWineEntry 相当(フィールド定義に無いキーを含む)
+	// サービス層の CellarEntry 相当(フィールド定義に無いキーを含む)
 	const entry = {
 		id: "e1",
 		name: "Chablis",

@@ -15,12 +15,12 @@ import { logWarn } from "#/lib/logger";
 // 全経路がサービス層を通るため、判定はこの1ファイルに閉じ、写真を確定保存する
 // 共通の関門が呼ぶ。後から経路を足しても自動的に通る(#546 の MCP 追加も同じ構造で
 // 足せる)。関門の一覧:
-//  - エントリ数: `createDrunkWine`(1件) / `bulkRegisterFromScan`(直接 INSERT する
+//  - エントリ数: `createCellarEntry`(1件) / `bulkRegisterFromScan`(直接 INSERT する
 //    ため素通り防止・新規0件は通す)
-//  - 写真総バイト: `syncDrunkWinePhotos`(R2 書き込み前) / `adoptWebPhotos`(fetch・
+//  - 写真総バイト: `syncCellarEntryPhotos`(R2 書き込み前) / `adoptWebPhotos`(fetch・
 //    put の前。bulkRegisterFromScan の内部) / `attachImportBatchPhotoKeys`(バッチに
 //    写真が載る唯一の関門。adopt/up の両入口を束ねる) / `adoptBatchPhotosForWines`
-//    (バッチ写真の銘柄への複製 put の前) / `appendDrunkWinePhotoKeys`(ジョブ写真の
+//    (バッチ写真の銘柄への複製 put の前) / `appendCellarEntryPhotoKeys`(ジョブ写真の
 //    エントリへの引き継ぎ)。呼び出し側に個別に足さず、R2 put/コピーを行う層・
 //    キーを確定させる層に寄せる(#174 と同じ類型の適用漏れを防ぐ)
 //
@@ -61,7 +61,7 @@ async function countEntries(userId: string): Promise<number> {
 
 /**
  * 新規エントリを作る前に呼ぶ。`createdCount` 件作っても上限を超えないことを保証する。
- * `createDrunkWine`(1件)と `bulkRegisterFromScan`(複数件)の両方が呼ぶ。
+ * `createCellarEntry`(1件)と `bulkRegisterFromScan`(複数件)の両方が呼ぶ。
  */
 export async function assertEntryQuota(
 	userId: string,
@@ -88,10 +88,10 @@ export async function assertEntryQuota(
  * 旧列を DROP する contract 段階では、ここを子テーブルの行数で数える形へ変えること。
  *
  * 呼ぶのは写真を確定保存する共通の関門だけにする(呼び出し側に個別に足さない):
- * `syncDrunkWinePhotos`(実バイト) / `adoptWebPhotos`(1枚上限×枚数。取得前に数える。
+ * `syncCellarEntryPhotos`(実バイト) / `adoptWebPhotos`(1枚上限×枚数。取得前に数える。
  * `fetchRemotePhoto` が1枚上限を保証する) / `attachImportBatchPhotoKeys`(1枚上限×
  * 枚数。キー確定後の唯一の関門で、adopt/up の両入口を束ねる) /
- * `adoptBatchPhotosForWines`(複製する実バイト) / `appendDrunkWinePhotoKeys`
+ * `adoptBatchPhotosForWines`(複製する実バイト) / `appendCellarEntryPhotoKeys`
  * (1枚上限×枚数)。`saveImportBatchPhotos` の R2 書き込み前検査は attach の関門へ
  * 到る前の早期ゲートで、権威は attach 側にある。
  */

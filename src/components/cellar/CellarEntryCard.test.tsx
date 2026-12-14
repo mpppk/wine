@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import { makeDrunkWineEntry } from "./drunk-wine-entry-fixture";
 
 // ルーターは Cloudflare 依存を引き込むため、共有スタブに差し替える
@@ -18,7 +18,7 @@ const { EntryCard } = await import("./CellarEntryCard");
 
 afterEach(() => cleanup());
 
-function renderCard(entry: DrunkWineEntry, showTastedBadge = true) {
+function renderCard(entry: CellarEntry, showTastedBadge = true) {
 	return render(
 		createElement(
 			QueryClientProvider,

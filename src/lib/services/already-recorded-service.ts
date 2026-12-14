@@ -10,7 +10,7 @@ import type {
 	EncounterDay,
 	EncounterDaysByWine,
 } from "#/lib/drunk-wine/already-recorded";
-import { listDrunkWines } from "#/lib/services/drunk-wine-service";
+import { listCellarEntries } from "#/lib/services/drunk-wine-service";
 
 // 「この銘柄はこの日にもう記録してある」の材料を引く(#706)。判定そのものは
 // `#/lib/drunk-wine/already-recorded` の純関数が持ち、ここは D1 から材料を集めるだけ。
@@ -82,7 +82,7 @@ export async function findExistingWineMatch(
 	>,
 ): Promise<ExistingWineMatch | null> {
 	if (!suggestions.name?.trim()) return null;
-	const { entries } = await listDrunkWines(userId);
+	const { entries } = await listCellarEntries(userId);
 	const [matched] = matchExistingEntries(
 		[{ suggestions, photoIndexes: [], photoKind: "bottle" }],
 		entries,

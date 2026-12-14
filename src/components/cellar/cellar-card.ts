@@ -1,4 +1,4 @@
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import { provenanceNameJa } from "#/lib/wine/provenance";
 
 // マイセラー一覧(/cellar)のカードに並ぶ補助行を作る純ロジック。表示コンポーネント
@@ -16,7 +16,7 @@ export type CellarCardLine = {
 	key: "lastDrankOn" | "tastingCount" | "provenance" | "producer";
 	text: string;
 };
-export function buildCellarCardLines(entry: DrunkWineEntry): CellarCardLine[] {
+export function buildCellarCardLines(entry: CellarEntry): CellarCardLine[] {
 	const lines: CellarCardLine[] = [];
 	if (entry.lastDrankOn) {
 		lines.push({ key: "lastDrankOn", text: entry.lastDrankOn });

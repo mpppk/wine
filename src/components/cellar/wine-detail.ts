@@ -1,5 +1,5 @@
 import { WINE_STATUS_LABELS_JA } from "#/lib/drunk-wine/status";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import { getAop, getRegion, getVariety } from "#/lib/wine/service";
 import type { RegionId } from "#/lib/wine/types";
 
@@ -46,7 +46,7 @@ function isMappableRegion(regionId: RegionId): boolean {
  * 飲用記録(1:N)の飲んだ日・評価・メモはここに含めない。銘柄の属性ではなく、
  * 別セクションで件数ぶん並べるため(Issue #195 の2軸分離と同じ切り分け)。
  */
-export function buildWineDetailRows(entry: DrunkWineEntry): WineDetailRow[] {
+export function buildWineDetailRows(entry: CellarEntry): WineDetailRow[] {
 	const rows: WineDetailRow[] = [
 		{ label: "状態", value: WINE_STATUS_LABELS_JA[entry.status] },
 	];

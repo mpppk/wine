@@ -22,7 +22,7 @@ export const CELLAR_FILTER_IDS = CELLAR_FILTERS.map((f) => f.id) as [
 
 export const DEFAULT_CELLAR_FILTER: CellarFilterId = "all";
 
-/** 絞り込みの判定に必要な最小の形。DrunkWineEntry がこれを満たす */
+/** 絞り込みの判定に必要な最小の形。CellarEntry がこれを満たす */
 export interface CellarFilterable {
 	status: WineStatus;
 	tastingCount: number;

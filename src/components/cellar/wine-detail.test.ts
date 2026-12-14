@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import { makeDrunkWineEntry } from "./drunk-wine-entry-fixture";
 import { buildWineDetailRows } from "./wine-detail";
 
@@ -12,12 +12,12 @@ import { buildWineDetailRows } from "./wine-detail";
 /** テスト用の雛形は drunk-wine-entry-fixture が持つ(コピペすると jscpd で落ちる) */
 
 /** ラベル→値の辞書にして、行の有無と中身を素直に検査できるようにする */
-function rowMap(entry: DrunkWineEntry): Map<string, string> {
+function rowMap(entry: CellarEntry): Map<string, string> {
 	return new Map(buildWineDetailRows(entry).map((r) => [r.label, r.value]));
 }
 
 /** 遷移先(link)まで見たいとき用。行そのものを引く */
-function rowOf(entry: DrunkWineEntry, label: string) {
+function rowOf(entry: CellarEntry, label: string) {
 	return buildWineDetailRows(entry).find((r) => r.label === label);
 }
 

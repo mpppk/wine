@@ -5,7 +5,7 @@ import {
 	findExistingWineMatch,
 	listEncounterDaysForWines,
 } from "./already-recorded-service";
-import { addWineEncounter, createDrunkWine } from "./drunk-wine-service";
+import { addWineEncounter, createCellarEntry } from "./drunk-wine-service";
 import { createPlace } from "./place-service";
 
 // 「同じ日に記録済み」の材料(#706)。実D1で確認したいのは (a) 他人の銘柄を
@@ -33,7 +33,7 @@ describe("listEncounterDaysForWines", () => {
 	});
 
 	it("銘柄ごとに日付のある体験記録を新しい順で返し、場所の名前も付ける", async () => {
-		const wine = await createDrunkWine(userId, {
+		const wine = await createCellarEntry(userId, {
 			name: "Chablis",
 			status: "spotted",
 		});
@@ -59,7 +59,7 @@ describe("listEncounterDaysForWines", () => {
 
 	it("他人の銘柄IDを渡しても結果に出ない(404 にせず、記録が無い扱い)", async () => {
 		const stranger = await freshUser();
-		const theirs = await createDrunkWine(stranger, {
+		const theirs = await createCellarEntry(stranger, {
 			name: "Chablis",
 			status: "spotted",
 		});
@@ -82,7 +82,7 @@ describe("findExistingWineMatch", () => {
 	});
 
 	it("同じ銘柄があれば既存一致と体験記録の日付を返す", async () => {
-		const wine = await createDrunkWine(userId, {
+		const wine = await createCellarEntry(userId, {
 			name: "Chablis Les Clos",
 			producer: "Domaine Testut",
 			vintage: 2020,
@@ -104,7 +104,7 @@ describe("findExistingWineMatch", () => {
 	});
 
 	it("ヴィンテージが違えば一致しない", async () => {
-		await createDrunkWine(userId, {
+		await createCellarEntry(userId, {
 			name: "Chablis Les Clos",
 			producer: "Domaine Testut",
 			vintage: 2020,
@@ -121,12 +121,12 @@ describe("findExistingWineMatch", () => {
 
 	it("他人のセラーとは照合しない", async () => {
 		const stranger = await freshUser();
-		await createDrunkWine(stranger, { name: "Chablis", status: "spotted" });
+		await createCellarEntry(stranger, { name: "Chablis", status: "spotted" });
 		expect(await findExistingWineMatch(userId, { name: "Chablis" })).toBeNull();
 	});
 
 	it("名前が空なら照合しない", async () => {
-		await createDrunkWine(userId, { name: "Chablis", status: "spotted" });
+		await createCellarEntry(userId, { name: "Chablis", status: "spotted" });
 		expect(await findExistingWineMatch(userId, { name: "  " })).toBeNull();
 	});
 });

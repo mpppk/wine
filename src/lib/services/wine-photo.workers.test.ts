@@ -8,12 +8,12 @@ import type { PhotoKind } from "#/lib/ai/wine-list-extraction";
 import { MAX_PHOTOS_PER_ENTRY } from "#/lib/drunk-wine/photo";
 import { imageKeyFromPath } from "#/lib/images/signed-url";
 import {
-	appendDrunkWinePhotoKeys,
-	createDrunkWine,
-	deleteDrunkWine,
-	getDrunkWine,
-	listDrunkWines,
-	syncDrunkWinePhotos,
+	appendCellarEntryPhotoKeys,
+	createCellarEntry,
+	deleteCellarEntry,
+	getCellarEntry,
+	listCellarEntries,
+	syncCellarEntryPhotos,
 } from "./drunk-wine-service";
 import { bulkRegisterFromScan } from "./import-batch-service";
 
@@ -140,8 +140,8 @@ describe("0045 のバックフィル", () => {
 describe("書き込みの二重化と読み取りの切替", () => {
 	it("sync は子テーブルと旧列の両方へ書き、読み取りは子テーブルから返す", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "二重化" });
-		const saved = await syncDrunkWinePhotos(userId, entry.id, [
+		const entry = await createCellarEntry(userId, { name: "二重化" });
+		const saved = await syncCellarEntryPhotos(userId, entry.id, [
 			{ kind: "new", bytes: JPEG_1X1, mimeType: "image/jpeg" },
 		]);
 
@@ -166,8 +166,8 @@ describe("書き込みの二重化と読み取りの切替", () => {
 
 	it("子テーブルを直接変えると読み取りに反映される(旧列は見ない)", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "正本" });
-		const saved = await syncDrunkWinePhotos(userId, entry.id, [
+		const entry = await createCellarEntry(userId, { name: "正本" });
+		const saved = await syncCellarEntryPhotos(userId, entry.id, [
 			{ kind: "new", bytes: JPEG_1X1, mimeType: "image/jpeg" },
 		]);
 		const key = imageKeyFromPath(saved.photoUrls[0] as string);
@@ -178,7 +178,7 @@ describe("書き込みの二重化と読み取りの切替", () => {
 			.set({ kind: "web" })
 			.where(eq(winePhoto.drunkWineId, entry.id));
 
-		const reread = await getDrunkWine(userId, entry.id);
+		const reread = await getCellarEntry(userId, entry.id);
 		expect(reread.photoKinds).toEqual(["web"]);
 		const [row] = await db
 			.select({ photoKeys: drunkWine.photoKeys })
@@ -198,11 +198,11 @@ describe("書き込みの二重化と読み取りの切替", () => {
 			photoKinds: ["web"],
 		});
 
-		const before = await getDrunkWine(userId, id);
+		const before = await getCellarEntry(userId, id);
 		expect(before.photoUrls).toHaveLength(1);
 		expect(before.photoKinds).toEqual(["web"]);
 
-		const { entry: after, adopted } = await appendDrunkWinePhotoKeys(
+		const { entry: after, adopted } = await appendCellarEntryPhotoKeys(
 			userId,
 			id,
 			["wines/u/e/job.jpg"],
@@ -229,7 +229,7 @@ describe("書き込みの二重化と読み取りの切替", () => {
 		});
 
 		// 並べ替えて由来がキーに追随すること
-		const saved = await syncDrunkWinePhotos(userId, id, [
+		const saved = await syncCellarEntryPhotos(userId, id, [
 			{ kind: "existing", key: "wines/u/e/b.jpg" },
 			{ kind: "existing", key: "wines/u/e/a.jpg" },
 		]);
@@ -242,12 +242,12 @@ describe("書き込みの二重化と読み取りの切替", () => {
 
 	it("sync で外した写真は子テーブルの行も旧列も消える", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "外す" });
-		await syncDrunkWinePhotos(userId, entry.id, [
+		const entry = await createCellarEntry(userId, { name: "外す" });
+		await syncCellarEntryPhotos(userId, entry.id, [
 			{ kind: "new", bytes: JPEG_1X1, mimeType: "image/jpeg" },
 		]);
 
-		const cleared = await syncDrunkWinePhotos(userId, entry.id, []);
+		const cleared = await syncCellarEntryPhotos(userId, entry.id, []);
 		expect(cleared.photoUrls).toEqual([]);
 		expect(await childRows(entry.id)).toEqual([]);
 		const [row] = await db
@@ -259,17 +259,17 @@ describe("書き込みの二重化と読み取りの切替", () => {
 
 	it("append は重複を足さず、上限超過分は捨てる", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "上限" });
+		const entry = await createCellarEntry(userId, { name: "上限" });
 		const keys = Array.from(
 			{ length: MAX_PHOTOS_PER_ENTRY },
 			(_, i) => `wines/${userId}/job/p${i}.jpg`,
 		);
-		const first = await appendDrunkWinePhotoKeys(userId, entry.id, keys);
+		const first = await appendCellarEntryPhotoKeys(userId, entry.id, keys);
 		expect(first.adopted).toEqual(keys);
 		expect(first.dropped).toEqual([]);
 
 		// 同じキーの再送は採用しない
-		const resend = await appendDrunkWinePhotoKeys(userId, entry.id, [
+		const resend = await appendCellarEntryPhotoKeys(userId, entry.id, [
 			keys[0] as string,
 		]);
 		expect(resend.adopted).toEqual([]);
@@ -277,7 +277,7 @@ describe("書き込みの二重化と読み取りの切替", () => {
 		expect((await childRows(entry.id)).length).toBe(MAX_PHOTOS_PER_ENTRY);
 
 		// 上限超過は捨てる
-		const over = await appendDrunkWinePhotoKeys(userId, entry.id, [
+		const over = await appendCellarEntryPhotoKeys(userId, entry.id, [
 			`wines/${userId}/job/over.jpg`,
 		]);
 		expect(over.adopted).toEqual([]);
@@ -286,13 +286,13 @@ describe("書き込みの二重化と読み取りの切替", () => {
 
 	it("エントリ削除で子テーブルの行も消える(cascade)", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "消える" });
-		await syncDrunkWinePhotos(userId, entry.id, [
+		const entry = await createCellarEntry(userId, { name: "消える" });
+		await syncCellarEntryPhotos(userId, entry.id, [
 			{ kind: "new", bytes: JPEG_1X1, mimeType: "image/jpeg" },
 		]);
 		expect((await childRows(entry.id)).length).toBe(1);
 
-		await deleteDrunkWine(userId, entry.id);
+		await deleteCellarEntry(userId, entry.id);
 		expect(await childRows(entry.id)).toEqual([]);
 	});
 
@@ -327,7 +327,7 @@ describe("書き込みの二重化と読み取りの切替", () => {
 		}
 		expect(requested).toHaveLength(1);
 
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries[0]?.photoKinds).toEqual(["web"]);
 		const rows = await childRows(entries[0]?.id as string);
 		expect(rows).toHaveLength(1);
@@ -338,31 +338,31 @@ describe("書き込みの二重化と読み取りの切替", () => {
 describe("写真の並行更新 (#645 行単位版)", () => {
 	it("並行した引き継ぎ(append同士)で両方の写真が子テーブルに残る", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "並行append" });
+		const entry = await createCellarEntry(userId, { name: "並行append" });
 		const keyA = `wines/${userId}/job-a/photo-a.jpg`;
 		const keyB = `wines/${userId}/job-b/photo-b.jpg`;
 		const [ra, rb] = await Promise.all([
-			appendDrunkWinePhotoKeys(userId, entry.id, [keyA]),
-			appendDrunkWinePhotoKeys(userId, entry.id, [keyB]),
+			appendCellarEntryPhotoKeys(userId, entry.id, [keyA]),
+			appendCellarEntryPhotoKeys(userId, entry.id, [keyB]),
 		]);
 		expect([...ra.adopted, ...rb.adopted].sort()).toEqual([keyA, keyB].sort());
 		const rows = await childRows(entry.id);
 		expect(rows.map((row) => row.r2Key).sort()).toEqual([keyA, keyB].sort());
-		const saved = await getDrunkWine(userId, entry.id);
+		const saved = await getCellarEntry(userId, entry.id);
 		expect(saved.photoUrls).toHaveLength(2);
 	});
 
 	it("フォーム保存(sync)と引き継ぎ(append)が並行しても両方が残る", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "並行sync-append" });
+		const entry = await createCellarEntry(userId, { name: "並行sync-append" });
 		const jobKey = `wines/${userId}/job/photo.jpg`;
 		await Promise.all([
-			syncDrunkWinePhotos(userId, entry.id, [
+			syncCellarEntryPhotos(userId, entry.id, [
 				{ kind: "new", bytes: JPEG_1X1, mimeType: "image/jpeg" },
 			]),
-			appendDrunkWinePhotoKeys(userId, entry.id, [jobKey]),
+			appendCellarEntryPhotoKeys(userId, entry.id, [jobKey]),
 		]);
-		const saved = await getDrunkWine(userId, entry.id);
+		const saved = await getCellarEntry(userId, entry.id);
 		expect(saved.photoUrls).toHaveLength(2);
 		const rows = await childRows(entry.id);
 		expect(rows.map((row) => row.r2Key)).toContain(jobKey);

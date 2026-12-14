@@ -21,8 +21,8 @@ import { logError, logWarn } from "#/lib/logger";
 import type { McpDrunkWineEntry } from "#/lib/mcp-app/entry";
 import { reportServerException } from "#/lib/observability/server-exception";
 import * as aiService from "#/lib/services/ai-service";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
-import * as drunkWineService from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
+import * as cellarService from "#/lib/services/drunk-wine-service";
 import * as userService from "#/lib/services/user-service";
 import {
 	getProducerPurchaseLinks,
@@ -464,9 +464,7 @@ async function toSignedPhotoUrl(
 // MCPクライアントへ返すエントリ表現。photo_url はホスト(iframe外)から
 // 参照できるよう絶対URLにする。形の単一情報源は McpDrunkWineEntry で、
 // MCP App のフォーム(/embed/drunk-wine)が同じ型で受け取る。
-async function toEntryPayload(
-	entry: DrunkWineEntry,
-): Promise<McpDrunkWineEntry> {
+async function toEntryPayload(entry: CellarEntry): Promise<McpDrunkWineEntry> {
 	// photo_urls は全写真(表示順・先頭=代表)、photo_url は後方互換の代表1枚。
 	const photoUrls = await Promise.all(
 		entry.photoUrls.map((url) => toSignedPhotoUrl(url, entry.updatedAt)),
@@ -497,15 +495,15 @@ async function toEntryPayload(
 
 /**
  * 既存写真をすべて保持しつつ末尾に新規1枚を追記する layout を作る。
- * MCPは単一 photo_base64 を「追記」の意味で扱う(上限超過は syncDrunkWinePhotos が拒否)。
+ * MCPは単一 photo_base64 を「追記」の意味で扱う(上限超過は syncCellarEntryPhotos が拒否)。
  */
 function appendPhotoLayout(
-	entry: DrunkWineEntry,
+	entry: CellarEntry,
 	photo: { bytes: Uint8Array; mimeType: string },
-): drunkWineService.PhotoLayoutItem[] {
+): cellarService.PhotoLayoutItem[] {
 	return [
 		...entry.photoUrls.map(
-			(url): drunkWineService.PhotoLayoutItem => ({
+			(url): cellarService.PhotoLayoutItem => ({
 				kind: "existing",
 				key: imageKeyFromPath(url),
 			}),
@@ -577,7 +575,7 @@ export function registerWriteTools(
 			try {
 				const photo = decodePhotoArgs(args);
 				const tasting = splitTastingArgs(args);
-				let entry = await drunkWineService.createDrunkWine(userId, {
+				let entry = await cellarService.createCellarEntry(userId, {
 					...toCamelPatch(args),
 					name: args.name,
 					// null(クリア)は作成時には意味を持たないので undefined に倒す
@@ -597,7 +595,7 @@ export function registerWriteTools(
 				let photoError: string | null = null;
 				if (photo) {
 					try {
-						entry = await drunkWineService.syncDrunkWinePhotos(
+						entry = await cellarService.syncCellarEntryPhotos(
 							userId,
 							entry.id,
 							appendPhotoLayout(entry, photo),
@@ -653,21 +651,21 @@ export function registerWriteTools(
 				// 銘柄・飲用記録・写真のいずれも指定が無ければ空UPDATEになるため、
 				// 「変更のあるものだけ順に適用する」形で分岐する
 				let entry = hasDrunkWinePatch(patch)
-					? await drunkWineService.updateDrunkWine(userId, {
+					? await cellarService.updateCellarEntry(userId, {
 							id: args.id,
 							...patch,
 						})
-					: await drunkWineService.getDrunkWine(userId, args.id);
+					: await cellarService.getCellarEntry(userId, args.id);
 				if (tasting) {
 					entry =
-						(await drunkWineService.updateLatestWineTasting(
+						(await cellarService.updateLatestWineTasting(
 							userId,
 							args.id,
 							tasting,
 						)) ?? entry;
 				}
 				if (photo) {
-					entry = await drunkWineService.syncDrunkWinePhotos(
+					entry = await cellarService.syncCellarEntryPhotos(
 						userId,
 						args.id,
 						appendPhotoLayout(entry, photo),
@@ -695,7 +693,7 @@ export function registerWriteTools(
 		},
 		async ({ limit, cursor, filter }) => {
 			try {
-				const { entries, nextCursor } = await drunkWineService.listDrunkWines(
+				const { entries, nextCursor } = await cellarService.listCellarEntries(
 					userId,
 					{ limit: limit ?? DRUNK_WINE_PAGE_SIZE, cursor, filter },
 				);
@@ -724,7 +722,7 @@ export function registerWriteTools(
 		},
 		async (args) => {
 			try {
-				const entry = await drunkWineService.addWineTasting(
+				const entry = await cellarService.addWineTasting(
 					userId,
 					args.drunk_wine_id,
 					{

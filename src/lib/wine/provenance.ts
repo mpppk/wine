@@ -165,7 +165,7 @@ export function resolveProvenanceOption(
 
 /**
  * ピッカーのボタン・一覧での産地表示名。細かい順に AOP名 > 地域名 > 国名。
- * DrunkWineEntry(aopNameJa はサーバ導出、regionId / countryId は導出込み)を
+ * CellarEntry(aopNameJa はサーバ導出、regionId / countryId は導出込み)を
  * そのまま渡せる形にする。
  */
 export function provenanceNameJa(link: {

@@ -17,14 +17,14 @@ import { imageKeyFromPath } from "#/lib/images/signed-url";
 import type { BulkRegisterFromScanInput } from "#/lib/import-batch/schema";
 import {
 	addWineTasting,
-	createDrunkWine,
-	deleteDrunkWine,
-	getDrunkWine,
-	listDrunkWines,
+	createCellarEntry,
+	deleteCellarEntry,
+	getCellarEntry,
+	listCellarEntries,
 	listWineEncounters,
 	listWineSightings,
 	listWineTastings,
-	syncDrunkWinePhotos,
+	syncCellarEntryPhotos,
 } from "./drunk-wine-service";
 import {
 	adoptImportBatchPhotoKeys,
@@ -73,7 +73,7 @@ async function seedEditedBatch(userId: string) {
 			{ wine: { name: "触らないワイン" } },
 		],
 	});
-	const { entries } = await listDrunkWines(userId);
+	const { entries } = await listCellarEntries(userId);
 	await markEdited(
 		entries.find((e) => e.name === "編集されるワイン")?.id as string,
 	);
@@ -110,7 +110,7 @@ describe("bulkRegisterFromScan", () => {
 			placeId: null,
 		});
 
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries).toHaveLength(2);
 		for (const entry of entries) {
 			// 見かけただけなので「飲んだ」記録は作られない(status も spotted)
@@ -135,7 +135,7 @@ describe("bulkRegisterFromScan", () => {
 
 	it("既存エントリには銘柄を作らず目撃記録だけを足す", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "以前飲んだシャブリ",
 			status: "finished",
 		});
@@ -146,7 +146,7 @@ describe("bulkRegisterFromScan", () => {
 		});
 
 		expect(result).toMatchObject({ createdCount: 0, matchedCount: 1 });
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries).toHaveLength(1);
 		// 既存の状態(飲み終わった)は書き換えない。体験記録が増えるだけ
 		// (元からの飲用1件 + バッチが足した drank=0 の1件で全体験は2件)
@@ -170,7 +170,7 @@ describe("bulkRegisterFromScan", () => {
 			],
 		});
 		expect(result).toMatchObject({ encounterCount: 1, drankCount: 1 });
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		// 旧2テーブル体制では2行だったものが、統合で1行になる
 		expect(entries[0]).toMatchObject({
 			status: "finished",
@@ -201,7 +201,7 @@ describe("bulkRegisterFromScan", () => {
 		expect(result.placeId).not.toBeNull();
 		const places = await listPlaces(userId);
 		expect(places).toHaveLength(1);
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		for (const entry of entries) {
 			const [sighting] = await listWineSightings(userId, entry.id);
 			expect(sighting?.placeId).toBe(result.placeId);
@@ -212,7 +212,7 @@ describe("bulkRegisterFromScan", () => {
 	it("他ユーザのエントリを指定した登録は丸ごと失敗する(部分適用しない)", async () => {
 		const owner = await freshUser();
 		const stranger = await freshUser();
-		const theirs = await createDrunkWine(stranger, { name: "他人のワイン" });
+		const theirs = await createCellarEntry(stranger, { name: "他人のワイン" });
 
 		await expect(
 			bulkRegisterFromScan(owner, {
@@ -225,7 +225,7 @@ describe("bulkRegisterFromScan", () => {
 		).rejects.toThrow("Entry not found");
 
 		// 1件目も作られていない = 検証は全件そろってから
-		expect((await listDrunkWines(owner)).entries).toHaveLength(0);
+		expect((await listCellarEntries(owner)).entries).toHaveLength(0);
 	});
 
 	it("他ユーザの場所を指した登録は失敗する(FKは所有者を見ないため)", async () => {
@@ -240,7 +240,7 @@ describe("bulkRegisterFromScan", () => {
 				items: [item()],
 			}),
 		).rejects.toThrow("Place not found");
-		expect((await listDrunkWines(owner)).entries).toHaveLength(0);
+		expect((await listCellarEntries(owner)).entries).toHaveLength(0);
 	});
 
 	it("未知のAOPを含む登録は丸ごと失敗する", async () => {
@@ -254,7 +254,7 @@ describe("bulkRegisterFromScan", () => {
 				],
 			}),
 		).rejects.toBeInstanceOf(BadRequestError);
-		expect((await listDrunkWines(userId)).entries).toHaveLength(0);
+		expect((await listCellarEntries(userId)).entries).toHaveLength(0);
 	});
 });
 
@@ -298,7 +298,7 @@ describe("写真ごとの日付で体験記録を決める(#712)", () => {
 		});
 		expect(result).toMatchObject({ createdCount: 2, encounterCount: 3 });
 
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		const split = entries.find((e) => e.name === "2日に分かれたワイン");
 		const rows = await encounterRows(split?.id as string);
 		expect(
@@ -357,7 +357,7 @@ describe("写真ごとの日付で体験記録を決める(#712)", () => {
 				{ wine: { name: "写真の対応が無いワイン" } },
 			],
 		});
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		const mixed = entries.find(
 			(e) => e.name === "日付なしの写真にも写ったワイン",
 		);
@@ -384,7 +384,7 @@ describe("写真ごとの日付で体験記録を決める(#712)", () => {
 			],
 		});
 		expect(result).toMatchObject({ encounterCount: 2, drankCount: 1 });
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		const rows = await encounterRows(entries[0]?.id as string);
 		expect(
 			rows.map((r) => ({
@@ -430,7 +430,7 @@ describe("写真ごとの日付で体験記録を決める(#712)", () => {
 				},
 			],
 		});
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		const rows = await encounterRows(entries[0]?.id as string);
 		expect(rows.map((r) => [r.occurredOn, r.drank])).toEqual([
 			["2026-12-01", true],
@@ -440,7 +440,7 @@ describe("写真ごとの日付で体験記録を決める(#712)", () => {
 
 	it("既存エントリには、記録済みの日付(skipDates)の体験記録を作らない(#706)", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "12/1に記録済みのワイン",
 			status: "spotted",
 		});
@@ -474,7 +474,7 @@ describe("写真ごとの日付で体験記録を決める(#712)", () => {
 				},
 			],
 		});
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		const rows = await encounterRows(entries[0]?.id as string);
 		expect(rows).toHaveLength(1);
 		expect(rows[0]).toMatchObject({
@@ -485,11 +485,11 @@ describe("写真ごとの日付で体験記録を決める(#712)", () => {
 
 	it("分けた記録も取り消しで消え、既存エントリの集計が戻る", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "取り消すワイン",
 			status: "spotted",
 		});
-		const before = await getDrunkWine(userId, existing.id);
+		const before = await getCellarEntry(userId, existing.id);
 		const result = await bulkRegisterFromScan(userId, {
 			photoCount: 2,
 			photoDates: ["2026-12-01", "2026-12-03"],
@@ -503,14 +503,14 @@ describe("写真ごとの日付で体験記録を決める(#712)", () => {
 		expect((await encounterRows(existing.id)).length).toBe(2);
 		await undoImportBatch(userId, result.batchId);
 		expect(await encounterRows(existing.id)).toEqual([]);
-		const after = await getDrunkWine(userId, existing.id);
+		const after = await getCellarEntry(userId, existing.id);
 		expect(after.encounterCount).toBe(before.encounterCount);
 		expect(after.lastEncounteredOn).toBe(before.lastEncounteredOn);
 	});
 
 	it("詳細は1銘柄の記録を日付順にすべて返し、履歴は銘柄で数えて日付の範囲を返す", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "既存のワイン",
 			status: "spotted",
 		});
@@ -622,7 +622,7 @@ describe("一括登録の銘柄写真", () => {
 		});
 
 		expect(requested).toEqual(["https://example.com/barolo.jpg"]);
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries[0]?.photoUrls).toHaveLength(1);
 		// 取り込めた銘柄にだけ注記が付く
 		expect(entries[0]?.note).toContain("タール。");
@@ -647,7 +647,7 @@ describe("一括登録の銘柄写真", () => {
 			],
 		});
 
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries).toHaveLength(1);
 		expect(entries[0]?.photoUrls).toEqual([]);
 		// 画像が無いのに「写真は2019年のものです」だけ残ると意味が通らない
@@ -672,7 +672,7 @@ describe("一括登録の銘柄写真", () => {
 				},
 			],
 		});
-		expect((await listDrunkWines(userId)).entries[0]?.photoUrls).toEqual([]);
+		expect((await listCellarEntries(userId)).entries[0]?.photoUrls).toEqual([]);
 	});
 
 	it("申告 image/jpg（非標準エイリアス）のJPEGも取り込む(#593)", async () => {
@@ -695,7 +695,7 @@ describe("一括登録の銘柄写真", () => {
 				},
 			],
 		});
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries[0]?.photoUrls).toHaveLength(1);
 		expect(entries[0]?.photoKinds).toEqual(["web"]);
 	});
@@ -714,7 +714,7 @@ describe("一括登録の銘柄写真", () => {
 			],
 		});
 		expect(requested).toEqual([]);
-		expect((await listDrunkWines(userId)).entries[0]?.photoUrls).toEqual([]);
+		expect((await listCellarEntries(userId)).entries[0]?.photoUrls).toEqual([]);
 	});
 
 	it("写真が無い銘柄には一括登録の写真を複製する(3段目のフォールバック)", async () => {
@@ -727,7 +727,7 @@ describe("一括登録の銘柄写真", () => {
 			{ bytes: JPEG_1X1_BYTES, mimeType: "image/jpeg" },
 		]);
 
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		const photoUrl = entries[0]?.photoUrls[0];
 		expect(photoUrl).toBeTruthy();
 		// **参照ではなく複製**。共有していると、銘柄1件を消しただけでバッチ写真や
@@ -767,7 +767,7 @@ describe("一括登録の銘柄写真", () => {
 		);
 		expect(adopted).toEqual([jobKey]);
 
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		const photoUrl = entries[0]?.photoUrls[0];
 		expect(photoUrl).toBeTruthy();
 		expect(entries[0]?.photoKinds).toEqual(["bottle"]);
@@ -813,13 +813,13 @@ describe("一括登録の銘柄写真", () => {
 				},
 			],
 		});
-		const before = (await listDrunkWines(userId)).entries[0]?.photoUrls;
+		const before = (await listCellarEntries(userId)).entries[0]?.photoUrls;
 		expect(before).toHaveLength(1);
 
 		await saveImportBatchPhotos(userId, result.batchId, [
 			{ bytes: JPEG_1X1_BYTES, mimeType: "image/jpeg" },
 		]);
-		expect((await listDrunkWines(userId)).entries[0]?.photoUrls).toEqual(
+		expect((await listCellarEntries(userId)).entries[0]?.photoUrls).toEqual(
 			before,
 		);
 	});
@@ -852,7 +852,7 @@ describe("一括登録の銘柄写真", () => {
 				{ bytes: JPEG_1X1_BYTES, mimeType: "image/jpeg" },
 			]);
 
-			const { entries } = await listDrunkWines(userId);
+			const { entries } = await listCellarEntries(userId);
 			const entry = entries[0];
 			expect(entry?.photoUrls).toHaveLength(3);
 			// 枠の無い写真1は枠なし(全体写真のまま)
@@ -891,9 +891,9 @@ describe("一括登録の銘柄写真", () => {
 				{ bytes: JPEG_1X1_BYTES, mimeType: "image/jpeg" },
 				{ bytes: JPEG_1X1_BYTES, mimeType: "image/jpeg" },
 			]);
-			const entry = (await listDrunkWines(userId)).entries[0];
+			const entry = (await listCellarEntries(userId)).entries[0];
 			const keys = (entry?.photoUrls ?? []).map((url) => imageKeyFromPath(url));
-			const saved = await syncDrunkWinePhotos(userId, entry?.id as string, [
+			const saved = await syncCellarEntryPhotos(userId, entry?.id as string, [
 				{ kind: "existing", key: keys[1] as string },
 				{ kind: "existing", key: keys[0] as string },
 			]);
@@ -939,7 +939,7 @@ describe("一括登録の銘柄写真", () => {
 				.from(wineEncounter)
 				.where(eq(wineEncounter.batchId, result.batchId));
 			expect(row?.photoBoxes).toBeNull();
-			expect((await listDrunkWines(userId)).entries[0]?.photoBoxes).toEqual([
+			expect((await listCellarEntries(userId)).entries[0]?.photoBoxes).toEqual([
 				null,
 			]);
 		});
@@ -947,7 +947,7 @@ describe("一括登録の銘柄写真", () => {
 
 	it("既存エントリに目撃を足しただけの銘柄には写真を足さない", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "以前飲んだシャブリ",
 			status: "finished",
 		});
@@ -958,7 +958,7 @@ describe("一括登録の銘柄写真", () => {
 		await saveImportBatchPhotos(userId, result.batchId, [
 			{ bytes: JPEG_1X1_BYTES, mimeType: "image/jpeg" },
 		]);
-		expect((await getDrunkWine(userId, existing.id)).photoUrls).toEqual([]);
+		expect((await getCellarEntry(userId, existing.id)).photoUrls).toEqual([]);
 	});
 });
 
@@ -980,7 +980,7 @@ describe("undoImportBatch", () => {
 
 	it("新規作成したエントリだけを削除し、既存エントリは目撃記録だけ取り消して集計を再計算する", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "以前飲んだシャブリ",
 			status: "finished",
 			tasting: { drankOn: "2020-01-01" },
@@ -994,12 +994,12 @@ describe("undoImportBatch", () => {
 				{ wine: undefined, existingId: existing.id },
 			],
 		});
-		expect((await listDrunkWines(userId)).entries).toHaveLength(2);
+		expect((await listCellarEntries(userId)).entries).toHaveLength(2);
 
 		const undone = await undoImportBatch(userId, result.batchId);
 		expect(undone.deletedCount).toBe(1);
 
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries).toHaveLength(1);
 		// 既存エントリは消えず、体験記録だけ取り消されて集計が元に戻る
 		expect(entries[0]).toMatchObject({
@@ -1040,9 +1040,9 @@ describe("undoImportBatch", () => {
 		]);
 		const batchPhotoKey = imageKeyFromPath(batch.photoUrls[0] as string);
 
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		const entryId = entries[0]?.id as string;
-		const savedEntryPhoto = await syncDrunkWinePhotos(userId, entryId, [
+		const savedEntryPhoto = await syncCellarEntryPhotos(userId, entryId, [
 			{
 				kind: "new",
 				bytes: JPEG_1X1_BYTES,
@@ -1074,7 +1074,7 @@ describe("undoImportBatch", () => {
 		await expect(
 			undoImportBatch(stranger, result.batchId),
 		).rejects.toBeInstanceOf(NotFoundError);
-		expect((await listDrunkWines(owner)).entries).toHaveLength(1);
+		expect((await listCellarEntries(owner)).entries).toHaveLength(1);
 	});
 
 	it("存在しないバッチIDは NotFoundError", async () => {
@@ -1090,7 +1090,7 @@ describe("undoImportBatch", () => {
 	// 消えていた**ため、既存エントリ経路だけがこの不具合の対象だった。
 	it("既存エントリに足した試飲記録も取り消し、集計を元に戻す(#393)", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "以前飲んだシャブリ",
 			status: "finished",
 			tasting: { drankOn: "2020-01-01", rating: 3 },
@@ -1120,7 +1120,7 @@ describe("undoImportBatch", () => {
 		expect(tastings[0]).toMatchObject({ drankOn: "2020-01-01", rating: 3 });
 
 		// 集計も元に戻る(ここが戻らないと一覧・詳細に取り消し前の値が残り続ける)
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries).toHaveLength(1);
 		expect(entries[0]).toMatchObject({
 			id: existing.id,
@@ -1136,7 +1136,7 @@ describe("undoImportBatch", () => {
 		const userId = await freshUser();
 		// status を明示して「日付なしの飲用記録を1件作る」既定(finished)を避ける。
 		// ここで見たいのは batch 由来かどうかの選別だけなので、雑音を入れない。
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "既存エントリ",
 			status: "spotted",
 		});
@@ -1172,7 +1172,7 @@ describe("undoImportBatch", () => {
 
 		await undoImportBatch(userId, result.batchId);
 
-		expect((await listDrunkWines(userId)).entries).toHaveLength(0);
+		expect((await listCellarEntries(userId)).entries).toHaveLength(0);
 		// 取り残された体験記録が無いこと(エントリが消えても行だけ残ると集計が壊れる)
 		const leftover = await db
 			.select()
@@ -1198,7 +1198,7 @@ describe("undoImportBatch", () => {
 		expect(err.message.startsWith(EDITED_BATCH_CONFLICT_MARKER)).toBe(true);
 
 		// 銘柄・体験記録・バッチ行がすべて残る
-		expect((await listDrunkWines(userId)).entries).toHaveLength(2);
+		expect((await listCellarEntries(userId)).entries).toHaveLength(2);
 		const [batch] = await db
 			.select()
 			.from(importBatch)
@@ -1227,11 +1227,11 @@ describe("undoImportBatch", () => {
 			{ bytes: JPEG_1X1_BYTES, mimeType: "image/jpeg" },
 		]);
 		const batchPhotoKey = imageKeyFromPath(batch.photoUrls[0] as string);
-		const entryId = (await listDrunkWines(userId)).entries[0]?.id as string;
+		const entryId = (await listCellarEntries(userId)).entries[0]?.id as string;
 		await markEdited(entryId);
 		// バッチ写真の複製が銘柄に付いている(3段目のフォールバック)
 		const entryPhotoKey = imageKeyFromPath(
-			(await getDrunkWine(userId, entryId)).photoUrls[0] as string,
+			(await getCellarEntry(userId, entryId)).photoUrls[0] as string,
 		);
 
 		const undone = await undoImportBatch(userId, result.batchId, {
@@ -1239,7 +1239,7 @@ describe("undoImportBatch", () => {
 		});
 		expect(undone.deletedCount).toBe(1);
 
-		expect((await listDrunkWines(userId)).entries).toHaveLength(0);
+		expect((await listCellarEntries(userId)).entries).toHaveLength(0);
 		// 試飲記録(drank=1)も残さない(#393 の退化チェック)
 		expect(
 			await db
@@ -1261,7 +1261,7 @@ describe("undoImportBatch", () => {
 
 		const undone = await undoImportBatch(userId, result.batchId);
 		expect(undone.deletedCount).toBe(1);
-		expect((await listDrunkWines(userId)).entries).toHaveLength(0);
+		expect((await listCellarEntries(userId)).entries).toHaveLength(0);
 	});
 });
 
@@ -1338,7 +1338,7 @@ describe("getImportBatchDetail", () => {
 
 	async function seedBatch(userId: string) {
 		const shop = await createPlace(userId, { name: "詳細の店" });
-		const existing = await createDrunkWine(userId, { name: "既存のワイン" });
+		const existing = await createCellarEntry(userId, { name: "既存のワイン" });
 		const result = await bulkRegisterFromScan(userId, {
 			placeId: shop.id,
 			seenOn: "2026-08-01",
@@ -1407,7 +1407,7 @@ describe("getImportBatchDetail", () => {
 
 	it("写真なし・既存追加のみのバッチも返す", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, { name: "既存のみ" });
+		const existing = await createCellarEntry(userId, { name: "既存のみ" });
 		const result = await bulkRegisterFromScan(userId, {
 			photoCount: 0,
 			items: [{ existingId: existing.id, sighting: {} }],
@@ -1428,7 +1428,7 @@ describe("getImportBatchDetail", () => {
 describe("listImportBatches", () => {
 	it("新しい順に一覧し、場所名・件数・体験記録の内訳を含める", async () => {
 		const userId = await freshUser();
-		const existing = await createDrunkWine(userId, { name: "既存のワイン" });
+		const existing = await createCellarEntry(userId, { name: "既存のワイン" });
 
 		const first = await bulkRegisterFromScan(userId, {
 			newPlace: { name: "1軒目" },
@@ -1505,7 +1505,7 @@ describe("listImportBatches", () => {
 			photoCount: 0,
 			items: [{ wine: { name: "後で編集される" } }],
 		});
-		const entryId = (await listDrunkWines(userId)).entries[0]?.id as string;
+		const entryId = (await listCellarEntries(userId)).entries[0]?.id as string;
 		await markEdited(entryId);
 
 		const [summary] = await listImportBatches(userId);
@@ -1533,8 +1533,8 @@ describe("listImportBatches", () => {
 			photoCount: 0,
 			items: [{ wine: { name: "後で個別削除される" } }],
 		});
-		const entryId = (await listDrunkWines(userId)).entries[0]?.id as string;
-		await deleteDrunkWine(userId, entryId);
+		const entryId = (await listCellarEntries(userId)).entries[0]?.id as string;
+		await deleteCellarEntry(userId, entryId);
 
 		const [summary] = await listImportBatches(userId);
 		expect(summary).toMatchObject({
