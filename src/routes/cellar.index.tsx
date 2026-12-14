@@ -43,7 +43,7 @@ import {
 import { DRUNK_WINE_PAGE_SIZE } from "#/lib/drunk-wine/pagination";
 import { BULK_DELETE_MAX } from "#/lib/drunk-wine/schema";
 import { requireAuthBeforeLoad } from "#/lib/route-guard";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import {
 	countCellarFilters,
 	deleteDrunkWines,
@@ -101,7 +101,7 @@ function CellarPage() {
 	// (絞り込みの切り替え・保存後の invalidate)。複数選択削除(Issue #363 案B)の
 	// 選択状態も同じタイミングで破棄する(見えていないエントリを選択済み扱いの
 	// まま残さない)。
-	const [extra, setExtra] = useState<DrunkWineEntry[]>([]);
+	const [extra, setExtra] = useState<CellarEntry[]>([]);
 	const [cursor, setCursor] = useState<string | null>(page.nextCursor);
 	const [loadingMore, setLoadingMore] = useState(false);
 	const [selectMode, setSelectMode] = useState(false);

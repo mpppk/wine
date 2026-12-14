@@ -1,11 +1,11 @@
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 
-// 単体テスト用の DrunkWineEntry 雛形。各テストにコピペしていた BASE を SSOT 化
+// 単体テスト用の CellarEntry 雛形。各テストにコピペしていた BASE を SSOT 化
 // したもの(jscpd の重複検出で CI が落ちるため、直接書かずここから作ること)。
 // 毎回新しいオブジェクトを返すので、テスト間で状態を共有しない。
 export function makeDrunkWineEntry(
-	overrides: Partial<DrunkWineEntry> = {},
-): DrunkWineEntry {
+	overrides: Partial<CellarEntry> = {},
+): CellarEntry {
 	return {
 		id: "e1",
 		name: "テストワイン",

@@ -224,7 +224,7 @@ export function collectDrunkWinePatch(
 // サービス層(camelCase)と MCP/フォーム(snake_case)の対応も DRUNK_WINE_FIELD_DEFS
 // から導出する。値は変換せず、キーの読み替えだけを行う。
 
-/** camelCase のエントリ(DrunkWineEntry 等)を受ける構造型。定義外のキーは無視される。 */
+/** camelCase のエントリ(CellarEntry 等)を受ける構造型。定義外のキーは無視される。 */
 export type DrunkWineCamelEntry = { [K in DrunkWineCamelKey]?: unknown };
 
 /** snakeKey keyed のパッチ。DrunkWinePatch も DrunkWineFieldArgs もこれに代入できる。 */

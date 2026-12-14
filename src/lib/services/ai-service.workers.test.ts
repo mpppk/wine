@@ -36,7 +36,7 @@ import {
 	runLabelAnalysisForJob,
 	runWineListAnalysisForJob,
 } from "./ai-service";
-import { createDrunkWine } from "./drunk-wine-service";
+import { createCellarEntry } from "./drunk-wine-service";
 import { bulkRegisterFromScan } from "./import-batch-service";
 import { beginMeteredInference } from "./metered-inference";
 
@@ -1249,7 +1249,7 @@ describe("一括抽出の予約 → 確定/返却", () => {
 
 	it("既存セラーに同じ銘柄があれば新規作成ではなく目撃追加の候補にする", async () => {
 		const userId = await seedUser();
-		const existing = await createDrunkWine(userId, {
+		const existing = await createCellarEntry(userId, {
 			name: "Chablis",
 			producer: "Domaine Testut",
 			vintage: 2020,
@@ -1288,7 +1288,7 @@ describe("一括抽出の予約 → 確定/返却", () => {
 	it("一括登録で作ったエントリを再解析すると、新規ではなく既存への追加になる", async () => {
 		// 履歴からの再解析(#427)が成立する前提そのもの。ここが崩れると、同じ写真を
 		// 解析し直すたびに同じ銘柄が二重に作られる。**bulkRegisterFromScan で作った
-		// エントリ**で確かめるのが要点(createDrunkWine 経由の一致は別テストが見ている)。
+		// エントリ**で確かめるのが要点(createCellarEntry 経由の一致は別テストが見ている)。
 		const userId = await seedUser();
 		const wines = [
 			{

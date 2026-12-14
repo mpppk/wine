@@ -10,7 +10,7 @@ import {
 	imageKeyFromPath,
 	SIGNATURE_PARAM,
 } from "#/lib/images/signed-url";
-import * as drunkWineService from "#/lib/services/drunk-wine-service";
+import * as cellarService from "#/lib/services/drunk-wine-service";
 import { getProducerPurchaseLinks } from "#/lib/wine/affiliate";
 import { listAops, listRegions } from "#/lib/wine/service";
 import type { Aop } from "#/lib/wine/types";
@@ -717,7 +717,7 @@ describe("MCP ツールのエラー処理とログ", () => {
 
 	it("内部エラーは error で記録し、生メッセージは外へ出さない", async () => {
 		const userId = await freshWriteUser();
-		vi.spyOn(drunkWineService, "createDrunkWine").mockRejectedValueOnce(
+		vi.spyOn(cellarService, "createCellarEntry").mockRejectedValueOnce(
 			new Error("D1_ERROR: no such column: secret_internal_column"),
 		);
 		const res = await writeHandler(
@@ -735,7 +735,7 @@ describe("MCP ツールのエラー処理とログ", () => {
 
 	it("写真の保存失敗は成功応答でも記録し、photo_error に生メッセージを載せない", async () => {
 		const userId = await freshWriteUser();
-		vi.spyOn(drunkWineService, "syncDrunkWinePhotos").mockRejectedValueOnce(
+		vi.spyOn(cellarService, "syncCellarEntryPhotos").mockRejectedValueOnce(
 			new Error("R2 error: put failed on bucket internal-detail"),
 		);
 		const res = await writeHandler(

@@ -4,7 +4,7 @@ import { db } from "#/db";
 import { user } from "#/db/auth-schema";
 import { importBatch, place, wineEncounter } from "#/db/schema";
 import { ConflictError, NotFoundError } from "#/lib/errors";
-import { addWineSighting, createDrunkWine } from "./drunk-wine-service";
+import { addWineSighting, createCellarEntry } from "./drunk-wine-service";
 import {
 	createPlace,
 	deletePlace,
@@ -155,7 +155,7 @@ describe("deletePlace の参照側への影響", () => {
 	it("体験記録・一括登録バッチの place_id が null になり、行自体は残る", async () => {
 		const userId = await freshUser();
 		const p = await createPlace(userId, { name: "閉店した店" });
-		const { id: wineId } = await createDrunkWine(userId, { name: "Chablis" });
+		const { id: wineId } = await createCellarEntry(userId, { name: "Chablis" });
 
 		const batchId = crypto.randomUUID();
 		await db.insert(importBatch).values({
@@ -173,7 +173,7 @@ describe("deletePlace の参照側への影響", () => {
 
 		await deletePlace(userId, p.id);
 
-		// createDrunkWine の finished 既定(drank=1)に加えて drank=0 が1件あるため、
+		// createCellarEntry の finished 既定(drank=1)に加えて drank=0 が1件あるため、
 		// 場所を指していた drank=0 の行に絞って確認する
 		const sightings = await db
 			.select()
@@ -202,7 +202,7 @@ describe("ユーザ削除のカスケード", () => {
 	it("place / import_batch / wine_encounter がユーザごと消える", async () => {
 		const userId = await freshUser();
 		const p = await createPlace(userId, { name: "消える店" });
-		const { id: wineId } = await createDrunkWine(userId, {
+		const { id: wineId } = await createCellarEntry(userId, {
 			name: "消えるワイン",
 		});
 		const batchId = crypto.randomUUID();

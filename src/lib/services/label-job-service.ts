@@ -49,7 +49,7 @@ import {
 	type WineListPlan,
 } from "#/lib/services/ai-service";
 import * as creditService from "#/lib/services/credit-service";
-import * as drunkWineService from "#/lib/services/drunk-wine-service";
+import * as cellarService from "#/lib/services/drunk-wine-service";
 import * as importBatchService from "#/lib/services/import-batch-service";
 import {
 	abandonMeteredInference,
@@ -730,7 +730,7 @@ export async function attachLabelAnalysisJobEntry(
  *
  * **バイト列はコピーしない**。R2キーの所有と掃除は `wines/{userId}/…` の userId までしか
  * 見ていないので、キーをエントリの写真集合へ移すだけで所有が移る(詳細は
- * `appendDrunkWinePhotoKeys`)。
+ * `appendCellarEntryPhotoKeys`)。
  *
  * 順序に意味がある: **エントリへ足してからジョブの所有を外す**。逆にすると、間で失敗した
  * ときに「どこからも参照されない写真」が残る。エントリ側が先なら、最悪ジョブとエントリの
@@ -758,7 +758,7 @@ async function adoptLabelJobPhotos(
 		return { adopted: 0 };
 	}
 
-	const { adopted, dropped } = await drunkWineService.appendDrunkWinePhotoKeys(
+	const { adopted, dropped } = await cellarService.appendCellarEntryPhotoKeys(
 		userId,
 		entryId,
 		job.photoKeys,

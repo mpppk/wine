@@ -5,7 +5,7 @@
 // place-service.ts:8-13 に準拠する: place が「drunk_wine と結合しない独立した
 // マスタ」として分けられたのに対し、import-batch は drunk_wine / wine_encounter と
 // 同じ db.batch に積む必要があり、結合点のヘルパは drunk-wine-service から
-// import する(recomputeDrunkWineAggregatesBulk / cleanupPhotoObjects /
+// import する(recomputeCellarAggregatesBulk / cleanupPhotoObjects /
 // buildEncounterValues(旧 buildSightingValues)ほか)。挙動変更なしの純移動。
 
 import { env } from "cloudflare:workers";
@@ -69,7 +69,7 @@ import {
 	listEntryPhotosBulk,
 	photoCleanupKeys,
 	provenanceInsertValues,
-	recomputeDrunkWineAggregatesBulk,
+	recomputeCellarAggregatesBulk,
 	resolveEntryPhotos,
 	toSightingEntry,
 } from "#/lib/services/drunk-wine-service";
@@ -77,7 +77,7 @@ import { prepareNewPlace } from "#/lib/services/place-service";
 
 /**
  * 既に R2 にある写真キーを一括登録バッチへ渡す(#474)。エントリ側の
- * `appendDrunkWinePhotoKeys` と同じ役割で、宛先がバッチになったもの。
+ * `appendCellarEntryPhotoKeys` と同じ役割で、宛先がバッチになったもの。
  *
  * 一括抽出はジョブ経路(#474)なので、**投入の時点で写真はサーバ(R2)に載っている**。
  * 手元に `File` があるかどうかに関わらず、バッチはその実体を引き継ぐだけでよい
@@ -128,7 +128,7 @@ function sightingPhotoBoxes(
 //
 // drunk_wine / wine_encounter と同じ db.batch に積むため、集計・値組み立て・
 // R2掃除のヘルパは drunk-wine-service から import する
-// (recomputeDrunkWineAggregatesBulk / buildEncounterValues /
+// (recomputeCellarAggregatesBulk / buildEncounterValues /
 // cleanupPhotoObjects ほか。Issue #406 の結合点)。
 //
 // 写真の実体だけは2段階目(saveImportBatchPhotos)になる。R2キーが batchId 依存で、
@@ -158,7 +158,7 @@ export interface BulkRegisterFromScanResult {
  * - `existingId` の項目は銘柄を作らず、その既存エントリに体験記録だけを足す
  *   (同じワインを別の店でも見かけた、を1エントリ + 体験N件で表す設計)
  * - 体験記録の場所・出会った日・バッチIDはバッチ共通の値をここで埋める
- * - `status` 未指定の新規銘柄は "spotted"(見かけた)。createDrunkWine の既定
+ * - `status` 未指定の新規銘柄は "spotted"(見かけた)。createCellarEntry の既定
  *   (finished)をそのまま使うと、見かけただけのワインが飲み終わり扱いになり、
  *   日付なしの飲用記録まで作られてしまう
  *
@@ -312,7 +312,7 @@ export async function bulkRegisterFromScan(
 	for (const [index, item] of input.items.entries()) {
 		if (item.wine) newWineIds.set(index, crypto.randomUUID());
 	}
-	// ユーザあたり件数上限(#397)。createDrunkWine と同じ関門を通す(一括登録は
+	// ユーザあたり件数上限(#397)。createCellarEntry と同じ関門を通す(一括登録は
 	// エントリを直接 INSERT するため、ここで抑えないと上限を素通りする)。
 	await assertEntryQuota(userId, newWineIds.size);
 	// 解析が見つけた web 画像を取り込む。D1 へ書く前に済ませて、取れたぶんだけ
@@ -497,14 +497,14 @@ export async function bulkRegisterFromScan(
 
 	// 集計キャッシュは INSERT 群の後に積む(D1 の batch は順次実行なので、この
 	// UPDATE は同じ batch の INSERT の結果を見る)。新規銘柄も既存銘柄も対象。
-	statements.push(...recomputeDrunkWineAggregatesBulk(userId, affectedIds));
+	statements.push(...recomputeCellarAggregatesBulk(userId, affectedIds));
 
 	// items は1件以上(zod)なので statements も必ず1件以上になる
 	try {
 		await db.batch(statements as [BatchStatement, ...BatchStatement[]]);
 	} catch (e) {
 		// D1 が全失敗したら、先に R2 へ置いた web 写真は誰からも参照されない孤児になる
-		// (#473)。エントリ写真の保存経路(syncDrunkWinePhotos)と同じく、巻き戻しの
+		// (#473)。エントリ写真の保存経路(syncCellarEntryPhotos)と同じく、巻き戻しの
 		// 成否に関わらず元例外を投げる(掃除の失敗で真因を隠さない)。
 		await cleanupPhotoObjects(
 			[...webPhotos.values()].map((p) => p.photoKey),
@@ -678,7 +678,7 @@ export async function undoImportBatch(
 					eq(wineEncounter.userId, userId),
 				),
 			),
-		// 子テーブル行の明示削除(deleteDrunkWine と同じ理由)。親より前に置く。
+		// 子テーブル行の明示削除(deleteCellarEntry と同じ理由)。親より前に置く。
 		...(createdRows.length > 0
 			? [
 					db.delete(winePhoto).where(
@@ -698,7 +698,7 @@ export async function undoImportBatch(
 	];
 	if (touchedExistingIds.length > 0) {
 		statements.push(
-			...recomputeDrunkWineAggregatesBulk(userId, touchedExistingIds),
+			...recomputeCellarAggregatesBulk(userId, touchedExistingIds),
 		);
 	}
 	statements.push(

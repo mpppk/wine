@@ -86,13 +86,14 @@ import type { RegionId } from "#/lib/wine/types";
  */
 const ID_CHUNK_SIZE = 50;
 
-export interface DrunkWineEntry {
+/** セラーの銘柄。所有状態や飲用の有無を問わない。DB 名は互換性のため drunk_wine。 */
+export interface CellarEntry {
 	id: string;
 	name: string;
 	status: WineStatus;
 	/** 最新の飲用回の日。飲用記録が無い/全件日付未入力なら null */
 	lastDrankOn: string | null;
-	/** 飲用記録の件数。0 なら「まだ飲んだことがない」 */
+	/** 飲用（drank=true の体験記録）の件数。フィールド名は既存の通信形式を維持する */
 	tastingCount: number;
 	/** 最新の体験記録の日。体験記録が無い/全件日付未入力なら null */
 	lastEncounteredOn: string | null;
@@ -159,7 +160,7 @@ export interface DrunkWineEntry {
 
 /**
  * 旧飲用記録の表示形。互換アダプタ(listWineTastings 等)が wine_encounter の
- * drank=1 の行から組み立てる。UI は無変更(PR2 で Encounter 側へ統合する)。
+ * drank=1 の行から組み立てる。新規の処理では WineEncounterEntry を使う。
  */
 export interface WineTastingEntry {
 	id: string;
@@ -207,7 +208,7 @@ export interface WineEncounterEntry {
 
 /**
  * 旧目撃記録の表示形。互換アダプタ(listWineSightings 等)が wine_encounter の
- * drank=0 の行から組み立てる。UI は無変更(PR2 で Encounter 側へ統合する)。
+ * drank=0 の行から組み立てる。新規の処理では WineEncounterEntry を使う。
  */
 export interface WineSightingEntry {
 	id: string;
@@ -240,7 +241,7 @@ export interface WineSightingEntry {
  * エントリ1件を組み立てるのに必要な行。drunk_wine の列に、最新の飲用記録から
  * 導出した評価・メモを足したもの(列としては持たない。selectEntry 参照)。
  */
-type DrunkWineRow = typeof drunkWine.$inferSelect & {
+type CellarEntryRow = typeof drunkWine.$inferSelect & {
 	lastRating: number | null;
 	lastMemo: string | null;
 };
@@ -254,7 +255,7 @@ export type WineEncounterRow = typeof wineEncounter.$inferSelect & {
 	batchPhotoKeys: string[] | null;
 };
 
-function toEntry(row: DrunkWineRow, photos: EntryPhoto[]): DrunkWineEntry {
+function toEntry(row: CellarEntryRow, photos: EntryPhoto[]): CellarEntry {
 	const aop = row.aopId ? getAop(row.aopId) : undefined;
 	if (row.aopId && !aop) {
 		// 静的マスタから消えた ID を参照している行(#333)。ID の削除・改名は
@@ -350,7 +351,7 @@ function normalizeWinePhotoKind(value: unknown): PhotoKind {
  * 棚卸しできる。子テーブルへは次の書き込み(sync / append)で寄る。
  */
 export function resolveEntryPhotos(
-	row: Pick<DrunkWineRow, "id" | "photoKeys" | "photoKinds">,
+	row: Pick<CellarEntryRow, "id" | "photoKeys" | "photoKinds">,
 	child: EntryPhoto[],
 ): { keys: string[]; kinds: PhotoKind[]; boxes: (PhotoBox | null)[] } {
 	if (child.length > 0) {
@@ -441,7 +442,7 @@ async function repairLegacyPhotos(
  * 一覧・詳細のように N 件のエントリを組み立てる経路が、エントリごとに SELECT すると
  * 件数ぶんラウンドトリップが増えるため、id の集合で1回(上限超過時は ID_CHUNK_SIZE
  * で分割)引いて Map に畳む。D1 のバインド変数上限(1クエリ100個)に触れないよう
- * `recomputeDrunkWineAggregatesBulk` と同じ単位で割る。
+ * `recomputeCellarAggregatesBulk` と同じ単位で割る。
  */
 export async function listEntryPhotosBulk(
 	userId: string,
@@ -634,7 +635,7 @@ function latestDrankEncounterValue<T extends number | string>(
 	return sql<T | null>`(select e.${sql.raw(column.name)} from ${wineEncounter} e where e.drunk_wine_id = ${drunkWine}.id and e.drank = 1 ${LATEST_DRANK_ENCOUNTER_ORDER} limit 1)`;
 }
 
-const TASTING_COUNT_EXPR = sql`(select count(*) from ${wineEncounter} where ${wineEncounter.drunkWineId} = ${drunkWine.id} and ${wineEncounter.drank} = 1)`;
+const DRANK_ENCOUNTER_COUNT_EXPR = sql`(select count(*) from ${wineEncounter} where ${wineEncounter.drunkWineId} = ${drunkWine.id} and ${wineEncounter.drank} = 1)`;
 const MAX_DRANK_ON_EXPR = sql`(select max(${wineEncounter.occurredOn}) from ${wineEncounter} where ${wineEncounter.drunkWineId} = ${drunkWine.id} and ${wineEncounter.drank} = 1)`;
 const ENCOUNTER_COUNT_EXPR = sql`(select count(*) from ${wineEncounter} where ${wineEncounter.drunkWineId} = ${drunkWine.id})`;
 const MAX_ENCOUNTERED_ON_EXPR = sql`(select max(${wineEncounter.occurredOn}) from ${wineEncounter} where ${wineEncounter.drunkWineId} = ${drunkWine.id})`;
@@ -662,7 +663,7 @@ function recomputeDrunkWineAggregates(
 	return db
 		.update(drunkWine)
 		.set({
-			tastingCount: TASTING_COUNT_EXPR,
+			tastingCount: DRANK_ENCOUNTER_COUNT_EXPR,
 			lastDrankOn: MAX_DRANK_ON_EXPR,
 			encounterCount: ENCOUNTER_COUNT_EXPR,
 			lastEncounteredOn: MAX_ENCOUNTERED_ON_EXPR,
@@ -694,14 +695,14 @@ function selectEntry(userId: string, id: string) {
 }
 
 /** db.batch の結果末尾(selectEntry)から1件取り出す。無ければ NotFound。 */
-async function entryFromBatch(results: unknown[]): Promise<DrunkWineEntry> {
-	const row = (results.at(-1) as DrunkWineRow[] | undefined)?.[0];
+async function entryFromBatch(results: unknown[]): Promise<CellarEntry> {
+	const row = (results.at(-1) as CellarEntryRow[] | undefined)?.[0];
 	if (!row) throw new NotFoundError("Entry not found");
 	return toEntry(row, await listEntryPhotos(row.userId, row.id));
 }
 
 /** 所有権を確認して銘柄の存在を保証する。存在しない/他ユーザは同一エラー。 */
-async function assertOwnsDrunkWine(
+async function assertOwnsCellarEntry(
 	userId: string,
 	drunkWineId: string,
 ): Promise<void> {
@@ -790,7 +791,7 @@ function provenanceUpdateValues(patch: {
 // 作成入力。Web(zodのCreateDrunkWineInput)に加え、MCPツールが共通の
 // snake→camelマッピング(toCamelPatch)をそのまま渡せるよう null も受け付ける
 // (下で ?? null に正規化されるため null と undefined は等価)。
-type CreateDrunkWineData = Omit<UpdateDrunkWineInput, "id"> & {
+type CreateCellarEntryData = Omit<UpdateDrunkWineInput, "id"> & {
 	name: string;
 	tasting?: CreateWineTastingInput;
 	sighting?: CreateEntrySightingInput;
@@ -804,10 +805,10 @@ type CreateDrunkWineData = Omit<UpdateDrunkWineInput, "id"> & {
 	prices?: unknown;
 };
 
-export async function createDrunkWine(
+export async function createCellarEntry(
 	userId: string,
-	input: CreateDrunkWineWithSightingInput | CreateDrunkWineData,
-): Promise<DrunkWineEntry> {
+	input: CreateDrunkWineWithSightingInput | CreateCellarEntryData,
+): Promise<CellarEntry> {
 	assertValidRefs(input);
 	// ユーザあたり件数上限(#397)。Web・MCP の両経路がここを通るため、ここで抑えれば
 	// 経路ごとの上限は要らない(クォータの SSOT は `#/lib/quotas`)。
@@ -937,14 +938,14 @@ export async function createDrunkWine(
 	);
 }
 
-export async function updateDrunkWine(
+export async function updateCellarEntry(
 	userId: string,
 	input: UpdateDrunkWineInput & {
 		/** 解析の参考サイト・市場価格。指定されたときだけ置き換える。 */
 		referenceLinks?: unknown;
 		prices?: unknown;
 	},
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	assertValidRefs(input);
 	const { id, referenceLinks, prices, ...patch } = input;
 	// undefined = 変更しない / null = クリア。undefinedキーはdrizzleが無視する
@@ -1056,7 +1057,7 @@ export async function listWineEncounters(
 	drunkWineId: string,
 	options: { drank?: boolean } = {},
 ): Promise<WineEncounterEntry[]> {
-	await assertOwnsDrunkWine(userId, drunkWineId);
+	await assertOwnsCellarEntry(userId, drunkWineId);
 	const conditions = [
 		eq(wineEncounter.drunkWineId, drunkWineId),
 		eq(wineEncounter.userId, userId),
@@ -1096,9 +1097,9 @@ export async function addWineEncounter(
 	userId: string,
 	drunkWineId: string,
 	input: CreateWineEncounterInput,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	const parsed = createWineEncounterInput.parse(input);
-	await assertOwnsDrunkWine(userId, drunkWineId);
+	await assertOwnsCellarEntry(userId, drunkWineId);
 	await assertOwnsEncounterRefs(userId, parsed);
 	// 重複名の関門は prepareNewPlace(場所を作る全経路の共通入口)が持つ。
 	const newPlace = parsed.newPlace
@@ -1191,7 +1192,7 @@ function buildEncounterUpdate(
 export async function updateWineEncounter(
 	userId: string,
 	input: UpdateWineEncounterInput,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	// 追加時と同じく統合後の形で検証する(関門は place/schema.ts)。
 	const {
 		id,
@@ -1225,7 +1226,7 @@ export async function updateWineEncounter(
 export async function deleteWineEncounter(
 	userId: string,
 	encounterId: string,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	const target = await findOwnedEncounter(userId, encounterId);
 	return entryFromBatch(
 		await db.batch([
@@ -1261,8 +1262,8 @@ export async function updateLatestDrankEncounter(
 		rating?: number | null;
 		memo?: string | null;
 	},
-): Promise<DrunkWineEntry | null> {
-	await assertOwnsDrunkWine(userId, drunkWineId);
+): Promise<CellarEntry | null> {
+	await assertOwnsCellarEntry(userId, drunkWineId);
 	const [latest] = await db
 		.select({ id: wineEncounter.id })
 		.from(wineEncounter)
@@ -1333,7 +1334,7 @@ export async function addWineTasting(
 	userId: string,
 	drunkWineId: string,
 	input: CreateWineTastingInput,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	return addWineEncounter(userId, drunkWineId, {
 		drank: true,
 		occurredOn: input.drankOn,
@@ -1345,7 +1346,7 @@ export async function addWineTasting(
 export async function updateWineTasting(
 	userId: string,
 	input: UpdateWineTastingInput,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	const { id, ...patch } = input;
 	await findOwnedEncounter(userId, id, { drank: true });
 	return updateWineEncounter(userId, {
@@ -1359,7 +1360,7 @@ export async function updateWineTasting(
 export async function deleteWineTasting(
 	userId: string,
 	tastingId: string,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	await findOwnedEncounter(userId, tastingId, { drank: true });
 	return deleteWineEncounter(userId, tastingId);
 }
@@ -1376,7 +1377,7 @@ export async function updateLatestWineTasting(
 		rating?: number | null;
 		memo?: string | null;
 	},
-): Promise<DrunkWineEntry | null> {
+): Promise<CellarEntry | null> {
 	return updateLatestDrankEncounter(userId, drunkWineId, {
 		occurredOn: patch.drankOn,
 		rating: patch.rating,
@@ -1412,7 +1413,7 @@ export async function addWineSighting(
 	userId: string,
 	drunkWineId: string,
 	input: CreateWineSightingInput,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	return addWineEncounter(userId, drunkWineId, {
 		drank: false,
 		occurredOn: input.seenOn,
@@ -1429,7 +1430,7 @@ export async function addWineSighting(
 export async function updateWineSighting(
 	userId: string,
 	input: UpdateWineSightingInput,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	const { id, newPlace, seenOn, ...patch } = input;
 	await findOwnedEncounter(userId, id, { drank: false });
 	return updateWineEncounter(userId, {
@@ -1443,7 +1444,7 @@ export async function updateWineSighting(
 export async function deleteWineSighting(
 	userId: string,
 	sightingId: string,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	await findOwnedEncounter(userId, sightingId, { drank: false });
 	return deleteWineEncounter(userId, sightingId);
 }
@@ -1457,8 +1458,8 @@ export async function markWineDrunk(
 	userId: string,
 	drunkWineId: string,
 	input?: CreateWineTastingInput,
-): Promise<DrunkWineEntry> {
-	await assertOwnsDrunkWine(userId, drunkWineId);
+): Promise<CellarEntry> {
+	await assertOwnsCellarEntry(userId, drunkWineId);
 	return entryFromBatch(
 		await db.batch([
 			db.insert(wineEncounter).values(
@@ -1487,7 +1488,7 @@ export async function markWineDrunk(
  * 正となる状態のため、R2 に残骸が残ることより「成功した更新を失敗として返す」ほうが害が大きい。
  */
 // R2 delete は1回あたり最大1000キー。まとめて渡すとAPI呼び出しが失敗するため、
-// 一括削除(deleteDrunkWines)で複数エントリぶんの写真+サムネイルを渡すケースに備えて
+// 一括削除(deleteCellarEntries)で複数エントリぶんの写真+サムネイルを渡すケースに備えて
 // ここでチャンク分割する(単体削除は常に1チャンクで収まるため挙動は変わらない)。
 const R2_DELETE_CHUNK_SIZE = 1000;
 
@@ -1497,7 +1498,7 @@ const R2_DELETE_CHUNK_SIZE = 1000;
  * 二重化が保たれていれば両者は一致するが、デプロイの「新スキーマ×旧コード」の
  * window では旧列にだけ載る写真がありうる。掃除漏れ(R2に孤児が残り続ける)より
  * 余分に消そうとするほうが害が小さく、存在しないキーの delete はR2側が無視する。
- * 削除経路(deleteDrunkWine / deleteDrunkWines / undoImportBatch)はすべてここを通す。
+ * 削除経路(deleteCellarEntry / deleteCellarEntries / undoImportBatch)はすべてここを通す。
  */
 export function photoCleanupKeys(
 	childKeys: string[],
@@ -1526,7 +1527,7 @@ export async function cleanupPhotoObjects(
 	}
 }
 
-export async function deleteDrunkWine(
+export async function deleteCellarEntry(
 	userId: string,
 	id: string,
 ): Promise<void> {
@@ -1574,7 +1575,7 @@ export async function deleteDrunkWine(
  * db.batch は1トランザクションなので、分割しても「全部消えるか何も消えないか」は
  * 変わらない。
  */
-export async function deleteDrunkWines(
+export async function deleteCellarEntries(
 	userId: string,
 	ids: string[],
 ): Promise<{ deletedCount: number }> {
@@ -1582,12 +1583,12 @@ export async function deleteDrunkWines(
 	// 実害は無い。とはいえ上限判定と分割数が無駄に増えるので先に畳んでおく。
 	const uniqueIds = [...new Set(ids)];
 	if (uniqueIds.length === 0) return { deletedCount: 0 };
-	// deleteDrunkWine と同じく、cascade で消える前に子テーブルのキーを拾う。
+	// deleteCellarEntry と同じく、cascade で消える前に子テーブルのキーを拾う。
 	const photoMap = await listEntryPhotosBulk(userId, uniqueIds);
 	const statements: BatchStatement[] = [];
 	for (let i = 0; i < uniqueIds.length; i += ID_CHUNK_SIZE) {
 		const chunk = uniqueIds.slice(i, i + ID_CHUNK_SIZE);
-		// 子テーブル行の明示削除(deleteDrunkWine と同じ理由)。親より前に積む。
+		// 子テーブル行の明示削除(deleteCellarEntry と同じ理由)。親より前に積む。
 		statements.push(
 			db
 				.delete(winePhoto)
@@ -1634,7 +1635,7 @@ export async function deleteDrunkWines(
 	return { deletedCount: rows.length };
 }
 
-export interface ListDrunkWinesOptions {
+export interface ListCellarEntriesOptions {
 	/** 絞り込み条件(一覧のチップと同じ定義)。既定は "all"。 */
 	filter?: CellarFilterId;
 	/**
@@ -1649,15 +1650,15 @@ export interface ListDrunkWinesOptions {
 	cursor?: string | null;
 }
 
-export interface ListDrunkWinesPage {
-	entries: DrunkWineEntry[];
+export interface ListCellarEntriesPage {
+	entries: CellarEntry[];
 	/** 次ページがあればそのカーソル。無ければ null。 */
 	nextCursor: string | null;
 }
 
 // カーソルは "createdAt(ms):id"。createdAt だけだと同一ミリ秒の登録で行が飛ぶ/重複する
 // ため id をタイブレーカにする(id は主キーなので一意)。並び順も同じ2キーで固定する。
-function encodeCursor(entry: DrunkWineEntry): string {
+function encodeCursor(entry: CellarEntry): string {
 	return `${entry.createdAt}:${entry.id}`;
 }
 
@@ -1718,10 +1719,10 @@ function placeCondition(placeId: string) {
  * limit 未指定の全件取得も残している。地図(/cellar/map)は全ピンを一度に描くので
  * ページ単位では成立しないため。
  */
-export async function listDrunkWines(
+export async function listCellarEntries(
 	userId: string,
-	options: ListDrunkWinesOptions = {},
-): Promise<ListDrunkWinesPage> {
+	options: ListCellarEntriesOptions = {},
+): Promise<ListCellarEntriesPage> {
 	const filter = options.filter ?? DEFAULT_CELLAR_FILTER;
 	const limit =
 		options.limit == null
@@ -1780,10 +1781,10 @@ export async function listDrunkWines(
  * (user_id, aop_id) の索引は張らない。既存の drunk_wine_user_created_idx の user_id
  * 前方一致で当該ユーザの行だけに絞れ、マイセラーは1ユーザあたり高々数百行の規模だから。
  */
-export async function listDrunkWinesByAop(
+export async function listCellarEntriesByAop(
 	userId: string,
 	aopId: string,
-): Promise<DrunkWineEntry[]> {
+): Promise<CellarEntry[]> {
 	const rows = await db
 		.select({
 			...getTableColumns(drunkWine),
@@ -1851,7 +1852,7 @@ export async function countCellarFilters(
 export async function getCellarSummary(userId: string): Promise<{
 	tastedCount: number;
 	totalCount: number;
-	latest: DrunkWineEntry | null;
+	latest: CellarEntry | null;
 }> {
 	const [countRow] = await db
 		.select({
@@ -1879,16 +1880,16 @@ export async function getCellarSummary(userId: string): Promise<{
 	};
 }
 
-export async function getDrunkWine(
+export async function getCellarEntry(
 	userId: string,
 	id: string,
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	const [row] = await selectEntry(userId, id);
 	if (!row) throw new NotFoundError("Entry not found");
 	return toEntry(row, await listEntryPhotos(userId, id));
 }
 
-/** syncDrunkWinePhotos に渡す最終並び順の1要素。既存キーの保持か、新規バイト列の追加。 */
+/** syncCellarEntryPhotos に渡す最終並び順の1要素。既存キーの保持か、新規バイト列の追加。 */
 export type PhotoLayoutItem =
 	| { kind: "existing"; key: string }
 	| {
@@ -1929,11 +1930,11 @@ function newPhotoBytes(layout: PhotoLayoutItem[]): number {
  * 残骸を残さない。layout の existing キーは子テーブルの現在の集合に属するもののみ
  * 許可する(他エントリ/任意キーの注入を防ぐ)。Webルート・MCPツール共用。
  */
-export async function syncDrunkWinePhotos(
+export async function syncCellarEntryPhotos(
 	userId: string,
 	id: string,
 	layout: PhotoLayoutItem[],
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	if (layout.length > MAX_PHOTOS_PER_ENTRY) {
 		throw new BadRequestError(`写真は最大${MAX_PHOTOS_PER_ENTRY}枚までです`);
 	}
@@ -2144,7 +2145,7 @@ export async function syncDrunkWinePhotos(
 			phase: "sync-rollback",
 			originalErr: e,
 		});
-		await assertOwnsDrunkWine(userId, id);
+		await assertOwnsCellarEntry(userId, id);
 		throw e;
 	}
 	// 起点にあって最終集合に残らないキーのR2実体を掃除する(削除・差し替えを一括反映)。
@@ -2159,14 +2160,14 @@ export async function syncDrunkWinePhotos(
 
 	// 写真の更新は飲用記録を変えないが、最新1件の評価・メモは列に持たないので
 	// 返却用に読み直す(R2 の後始末が済んでから)。
-	return getDrunkWine(userId, id);
+	return getCellarEntry(userId, id);
 }
 
 /**
  * 既に R2 にある写真キーをエントリの写真集合の**末尾に足す**(#474)。
  *
  * エチケット解析ジョブが解析のために保存した写真を、その結果を記録したワインの写真
- * として引き継ぐための入口。**`syncDrunkWinePhotos` では出来ない**——あちらは
+ * として引き継ぐための入口。**`syncCellarEntryPhotos` では出来ない**——あちらは
  * 「layout の existing キーは対象エントリの現在の集合に属するもののみ許可」して
  * 任意キーの注入を防いでおり、まだそのエントリのものでないキーは弾かれる。
  * ここは呼び出し側(label-job-service)がジョブの所有者を確認した上で使う内部経路で、
@@ -2187,11 +2188,11 @@ export async function syncDrunkWinePhotos(
  * 引き継ぎの関門に寄せる(クォータの SSOT は `#/lib/quotas`)。
  */
 
-export async function appendDrunkWinePhotoKeys(
+export async function appendCellarEntryPhotoKeys(
 	userId: string,
 	id: string,
 	keys: string[],
-): Promise<{ entry: DrunkWineEntry; adopted: string[]; dropped: string[] }> {
+): Promise<{ entry: CellarEntry; adopted: string[]; dropped: string[] }> {
 	const [parent] = await db
 		.select({
 			photoKeys: drunkWine.photoKeys,
@@ -2220,7 +2221,7 @@ export async function appendDrunkWinePhotoKeys(
 	const dropped = incoming.slice(room);
 
 	if (adopted.length === 0) {
-		return { entry: await getDrunkWine(userId, id), adopted, dropped };
+		return { entry: await getCellarEntry(userId, id), adopted, dropped };
 	}
 	// ユーザあたり写真総バイト上限(#397)。引き継ぎは R2 への新規書き込みでは
 	// ないが、エントリの写真枚数が増えて見積もりが膨らむため、D1 更新の前に
@@ -2253,7 +2254,7 @@ export async function appendDrunkWinePhotoKeys(
 			.set({ photoKeys: nextKeys, photoKinds: nextKinds })
 			.where(and(eq(drunkWine.id, id), eq(drunkWine.userId, userId))),
 	]);
-	return { entry: await getDrunkWine(userId, id), adopted, dropped };
+	return { entry: await getCellarEntry(userId, id), adopted, dropped };
 }
 
 /**
@@ -2267,7 +2268,7 @@ export type BatchStatement = Parameters<typeof db.batch>[0][number];
  * 分割して積むのは D1 のバインド変数上限に触れないため(1回の一括登録は最大
  * MAX_ITEMS_PER_IMPORT 件 = 80件になりうる)。式は単体経路と同じものを使う。
  */
-export function recomputeDrunkWineAggregatesBulk(
+export function recomputeCellarAggregatesBulk(
 	userId: string,
 	ids: string[],
 ): BatchStatement[] {
@@ -2278,7 +2279,7 @@ export function recomputeDrunkWineAggregatesBulk(
 			db
 				.update(drunkWine)
 				.set({
-					tastingCount: TASTING_COUNT_EXPR,
+					tastingCount: DRANK_ENCOUNTER_COUNT_EXPR,
 					lastDrankOn: MAX_DRANK_ON_EXPR,
 					encounterCount: ENCOUNTER_COUNT_EXPR,
 					lastEncounteredOn: MAX_ENCOUNTERED_ON_EXPR,

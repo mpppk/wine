@@ -10,7 +10,7 @@ import {
 	type RegionStat,
 } from "#/lib/dashboard/recommend";
 import { computeStreak } from "#/lib/dashboard/streak";
-import { type DrunkWineEntry, getCellarSummary } from "./drunk-wine-service";
+import { type CellarEntry, getCellarSummary } from "./drunk-wine-service";
 import { getProgress } from "./quiz-service";
 
 // ログイン後トップページの学習ダッシュボード用サービス層。既存の集計
@@ -36,7 +36,7 @@ export interface DashboardData {
 	cellar: {
 		tastedCount: number;
 		totalCount: number;
-		latest: DrunkWineEntry | null;
+		latest: CellarEntry | null;
 	};
 }
 

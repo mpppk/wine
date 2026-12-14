@@ -89,7 +89,7 @@ import {
 import { postImageForm } from "#/lib/images/form-client";
 import { imageKeyFromPath, imagePathForKey } from "#/lib/images/signed-url";
 import { distinctDates, latestDate } from "#/lib/import-batch/photo-dates";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import type { PlaceEntry } from "#/lib/services/place-service";
 import { cn } from "#/lib/utils";
 import {
@@ -101,9 +101,9 @@ import { createDrunkWine, updateDrunkWine } from "#/server/drunk-wine";
 
 export interface DrunkWineFormProps {
 	/** 既存エントリ(編集時)。未指定なら新規作成 */
-	entry?: DrunkWineEntry;
+	entry?: CellarEntry;
 	/** 保存(写真アップロードを含む)が完了したエントリを受け取る */
-	onSaved: (entry: DrunkWineEntry) => void | Promise<void>;
+	onSaved: (entry: CellarEntry) => void | Promise<void>;
 	/**
 	 * 編集時の体験記録セクション(EncounterList)。新規作成時は記録がまだ無いので
 	 * 未指定にし、フォーム内の EncounterFields で1件ぶんを同時入力する。
@@ -182,7 +182,7 @@ type PhotoItem =
 async function syncPhotos(
 	entryId: string,
 	photos: PhotoItem[],
-): Promise<DrunkWineEntry> {
+): Promise<CellarEntry> {
 	const form = new FormData();
 	form.append("entryId", entryId);
 	const newIndex = new Map<string, number>();
@@ -214,7 +214,7 @@ async function syncPhotos(
 	// 確定するので、同じ写真をもう一度選んだら「登録済み」と分かるよう記録させる(#707)
 	await appendPhotoFingerprints(form, newFiles);
 	const fallbackMessage = "写真のアップロードに失敗しました";
-	const body = await postImageForm<{ entry?: DrunkWineEntry }>(
+	const body = await postImageForm<{ entry?: CellarEntry }>(
 		"/api/wine-photos",
 		form,
 		{ fallbackMessage },
@@ -307,10 +307,10 @@ export function DrunkWineForm({
 	//  - 更新の差分パッチの基準。entry propは初期表示時のスナップショットなので、
 	//    保存成功後の再送信ではこちらを優先しないと「一度保存した値に戻す」変更が
 	//    差分ゼロと判定されて反映されない
-	const savedRef = useRef<DrunkWineEntry | null>(null);
+	const savedRef = useRef<CellarEntry | null>(null);
 	// 同じものを描画の出し分けに使うための state(#490)。解析の投入で保存した後は
 	// この画面に留まり続けるので、「もう記録済みか」が表示に効くようになった。
-	const [savedEntry, setSavedEntry] = useState<DrunkWineEntry | null>(null);
+	const [savedEntry, setSavedEntry] = useState<CellarEntry | null>(null);
 	// 保存が完了して呼び出し側が遷移する間だけ離脱ガードを黙らせる。state ではなく ref
 	// なのは、保存成功と遷移が同じ tick で起きるため(再レンダリングが間に合わない)。
 	const leavingAfterSaveRef = useRef(false);
@@ -549,10 +549,10 @@ export function DrunkWineForm({
 	 * 「記録する/更新する」と、解析の投入時の自動記録(#490)が共有する。保存の組み立てを
 	 * 経路ごとに書くと、片方だけ目撃記録や写真の同期を落とす形でドリフトする。
 	 */
-	const persistForm = async (): Promise<DrunkWineEntry> => {
+	const persistForm = async (): Promise<CellarEntry> => {
 		const state = toFormState(values);
 
-		let saved: DrunkWineEntry;
+		let saved: CellarEntry;
 		const existing = savedRef.current ?? entry;
 		if (existing) {
 			// 更新: 変更したフィールドだけを送る(null=クリア)。
@@ -615,7 +615,7 @@ export function DrunkWineForm({
 	 * 差分更新の経路に入り下書きを送らないため、残したままにすると「入力欄に見えているのに
 	 * 保存されない」欄になる(入力欄自体もここから出さなくなる)。
 	 */
-	const applySavedEntry = (saved: DrunkWineEntry) => {
+	const applySavedEntry = (saved: CellarEntry) => {
 		for (const p of photos) {
 			if (p.kind === "new") URL.revokeObjectURL(p.previewUrl);
 		}

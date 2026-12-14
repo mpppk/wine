@@ -6,7 +6,7 @@ import { BoxedPhoto } from "#/components/cellar/BoxedPhoto";
 import { RatingStars } from "#/components/cellar/RatingStars";
 import { Button } from "#/components/ui/button";
 import { WINE_STATUS_LABELS_JA } from "#/lib/drunk-wine/status";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import { listDrunkWinesByAop } from "#/server/drunk-wine";
 
 // 情報パネル(AopDetailPanel)内の「マイセラー」セクション。表示中のAOPを紐付けた
@@ -153,7 +153,7 @@ function AuthedCellarWines({
  * 1件ぶんの行。行全体を閲覧画面へのリンクにする(マイセラー一覧のカードと同じ導線)。
  * 写真の alt は空にする — 直後に銘柄名が並ぶので、読み上げると名前が二重になる。
  */
-function CellarWineRow({ entry }: { entry: DrunkWineEntry }) {
+function CellarWineRow({ entry }: { entry: CellarEntry }) {
 	const meta = [
 		entry.vintage !== null ? `${entry.vintage}年` : undefined,
 		WINE_STATUS_LABELS_JA[entry.status],

@@ -43,7 +43,7 @@ import type {
 	CreateDrunkWineWithSightingInput,
 	CreateWineEncounterInput,
 } from "#/lib/place/schema";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 
 // DrunkWineForm の送信ペイロード生成。パッチ規約(空欄→null / 全解除→[] /
 // name はクリア不可 / 未変更は送らない)の単一情報源は collectDrunkWinePatch
@@ -240,7 +240,7 @@ function provenanceFromDerived(link: {
 
 /** Web版フォームの初期値。entry 未指定なら新規作成の空フォーム。 */
 export function fieldsValueFromEntry(
-	entry?: DrunkWineEntry,
+	entry?: CellarEntry,
 ): DrunkWineFieldsValue {
 	return {
 		name: entry?.name ?? "",

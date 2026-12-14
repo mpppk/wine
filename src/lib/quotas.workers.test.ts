@@ -16,10 +16,10 @@ import {
 import { listRegions } from "#/lib/wine/service";
 import type { RegionId } from "#/lib/wine/types";
 import {
-	appendDrunkWinePhotoKeys,
-	createDrunkWine,
-	listDrunkWines,
-	syncDrunkWinePhotos,
+	appendCellarEntryPhotoKeys,
+	createCellarEntry,
+	listCellarEntries,
+	syncCellarEntryPhotos,
 } from "./services/drunk-wine-service";
 import {
 	adoptImportBatchPhotoKeys,
@@ -81,14 +81,14 @@ const JPEG_1X1 = new Uint8Array(
 describe("entry quota", () => {
 	it("上限内は登録できる", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "普段の1本" });
+		const entry = await createCellarEntry(userId, { name: "普段の1本" });
 		expect(entry.name).toBe("普段の1本");
 	});
 
-	it(`上限(${MAX_ENTRIES_PER_USER}件)に達したら createDrunkWine を 409 で拒否する`, async () => {
+	it(`上限(${MAX_ENTRIES_PER_USER}件)に達したら createCellarEntry を 409 で拒否する`, async () => {
 		const userId = await freshUser();
 		await seedEntries(userId, MAX_ENTRIES_PER_USER);
-		const err = await createDrunkWine(userId, { name: "上限超過" }).catch(
+		const err = await createCellarEntry(userId, { name: "上限超過" }).catch(
 			(e: unknown) => e,
 		);
 		expect(err).toBeInstanceOf(ConflictError);
@@ -109,7 +109,7 @@ describe("entry quota", () => {
 	it("新規0件の一括登録(既存への紐付けのみ)は上限到達でも通す", async () => {
 		const userId = await freshUser();
 		await seedEntries(userId, MAX_ENTRIES_PER_USER - 1);
-		const existing = await createDrunkWine(userId, { name: "既存" });
+		const existing = await createCellarEntry(userId, { name: "既存" });
 		const result = await bulkRegisterFromScan(userId, {
 			photoCount: 0,
 			items: [{ existingId: existing.id }],
@@ -126,7 +126,7 @@ describe("photo quota", () => {
 
 	/** 写真キーだけを D1 直書きで積む(R2 実体は要らない。見積もりは枚数×上限で行う)。 */
 	async function fillPhotoKeys(userId: string, count: number): Promise<string> {
-		const entry = await createDrunkWine(userId, { name: "写真枠" });
+		const entry = await createCellarEntry(userId, { name: "写真枠" });
 		await db
 			.update(drunkWine)
 			.set({
@@ -182,8 +182,8 @@ describe("photo quota", () => {
 
 	it("上限内は写真を保存できる", async () => {
 		const userId = await freshUser();
-		const entry = await createDrunkWine(userId, { name: "写真つき" });
-		const saved = await syncDrunkWinePhotos(userId, entry.id, [
+		const entry = await createCellarEntry(userId, { name: "写真つき" });
+		const saved = await syncCellarEntryPhotos(userId, entry.id, [
 			{ kind: "new", bytes: JPEG_1X1, mimeType: "image/jpeg" },
 		]);
 		expect(saved.photoUrls).toHaveLength(1);
@@ -197,7 +197,7 @@ describe("photo quota", () => {
 			.select({ photoKeys: drunkWine.photoKeys })
 			.from(drunkWine)
 			.where(eq(drunkWine.id, entryId));
-		const err = await syncDrunkWinePhotos(userId, entryId, [
+		const err = await syncCellarEntryPhotos(userId, entryId, [
 			{ kind: "new", bytes: JPEG_1X1, mimeType: "image/jpeg" },
 		]).catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(ConflictError);
@@ -247,7 +247,7 @@ describe("photo quota", () => {
 		// 判定は fetch の前なので、外部取得にも行かず R2 にも書かない。
 		// 登録自体も成立しない(種まきの1件だけが残る)。
 		expect(fetchSpy).not.toHaveBeenCalled();
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(entries.map((entry) => entry.id)).toEqual([seedId]);
 		expect(await r2Keys(userId)).toEqual([]);
 	});
@@ -272,20 +272,20 @@ describe("photo quota", () => {
 		// D1 は更新せず、銘柄への複製 put も起きない(ジョブ写真の1件だけが残る)。
 		expect(await storedBatchPhotoKeys(result.batchId)).toEqual([]);
 		expect(await r2Keys(userId)).toEqual(before);
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		expect(
 			entries.find((entry) => entry.name === "棚の1本")?.photoUrls,
 		).toEqual([]);
 	});
 
 	it("エントリへの引き継ぎも写真クォータの対象(超過時は409・D1もR2も不変)", async () => {
-		// 解析ジョブの写真をエントリへ移す appendDrunkWinePhotoKeys も同じく関門に寄せる。
+		// 解析ジョブの写真をエントリへ移す appendCellarEntryPhotoKeys も同じく関門に寄せる。
 		const userId = await overQuotaUser();
-		const entry = await createDrunkWine(userId, { name: "引き継ぎ先" });
+		const entry = await createCellarEntry(userId, { name: "引き継ぎ先" });
 		const jobKey = await seedJobPhoto(userId);
 		const before = await r2Keys(userId);
 
-		const err = await appendDrunkWinePhotoKeys(userId, entry.id, [
+		const err = await appendCellarEntryPhotoKeys(userId, entry.id, [
 			jobKey,
 		]).catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(ConflictError);
@@ -325,7 +325,7 @@ describe("photo quota", () => {
 		expect(adopted).toEqual([jobKey]);
 		// バッチ写真は載るが、銘柄への複製は起きない(ジョブ写真の1件だけが残る)。
 		expect(await storedBatchPhotoKeys(result.batchId)).toEqual([jobKey]);
-		const { entries } = await listDrunkWines(userId);
+		const { entries } = await listCellarEntries(userId);
 		for (const name of ["棚の1本目", "棚の2本目"]) {
 			expect(entries.find((entry) => entry.name === name)?.photoUrls).toEqual(
 				[],

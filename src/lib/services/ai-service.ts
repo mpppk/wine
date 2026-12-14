@@ -159,8 +159,8 @@ import {
 	type ManagedPromptResult,
 } from "#/lib/observability/langfuse-prompt";
 import { alertOperator } from "#/lib/observability/operator-alert";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
-import * as drunkWineService from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
+import * as cellarService from "#/lib/services/drunk-wine-service";
 import {
 	type FinishMeteredInferenceResult,
 	finishMeteredInference,
@@ -1934,7 +1934,7 @@ async function runWineListInference(
 		/** ユーザがプロフィールで選んでいた推論の深さ(投入時に確定)。 */
 		effort: ReasoningEffortKey;
 		apiKey: string;
-		entries: DrunkWineEntry[];
+		entries: CellarEntry[];
 		/**
 		 * Langfuse 管理下のプロンプトを写真枚数ごとに解決する入口。Claude 経路は
 		 * チャンクごとに枚数が違う(#491)ため、固定の解決済み本文ではなく関数で
@@ -2140,7 +2140,7 @@ export async function runWineListAnalysisForJob(
 		);
 	}
 	// 既存セラーとの突合材料。予約は投入時に済んでいるので、ここで読んでよい。
-	const { entries } = await drunkWineService.listDrunkWines(userId);
+	const { entries } = await cellarService.listCellarEntries(userId);
 	return finishMeteredInference(
 		userId,
 		{

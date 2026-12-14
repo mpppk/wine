@@ -8,7 +8,7 @@ import { Button } from "#/components/ui/button";
 import { Card, CardContent } from "#/components/ui/card";
 import { Checkbox } from "#/components/ui/checkbox";
 import { isTasted } from "#/lib/drunk-wine/status";
-import type { DrunkWineEntry } from "#/lib/services/drunk-wine-service";
+import type { CellarEntry } from "#/lib/services/drunk-wine-service";
 import { markWineDrunk } from "#/server/drunk-wine";
 
 // マイセラー一覧(/cellar)の1枚。ルートから切り出してあるのは、一覧に「何を出す・
@@ -27,7 +27,7 @@ export function EntryCard({
 	onToggleSelect,
 	showTastedBadge,
 }: {
-	entry: DrunkWineEntry;
+	entry: CellarEntry;
 	selectMode: boolean;
 	selected: boolean;
 	onToggleSelect: (id: string) => void;

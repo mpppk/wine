@@ -16,7 +16,7 @@ import {
 import { reportServerException } from "#/lib/observability/server-exception";
 import {
 	type PhotoLayoutItem,
-	syncDrunkWinePhotos,
+	syncCellarEntryPhotos,
 } from "#/lib/services/drunk-wine-service";
 import { recordPhotoFingerprints } from "#/lib/services/photo-fingerprint-service";
 
@@ -127,13 +127,13 @@ export const Route = createFileRoute("/api/wine-photos")({
 				}
 
 				try {
-					const entry = await syncDrunkWinePhotos(
+					const entry = await syncCellarEntryPhotos(
 						session.user.id,
 						entryId,
 						items,
 					);
 					// 新しく足した写真の元写真の指紋を記録する(#707)。`photo` と同じ順。
-					// 所有権は syncDrunkWinePhotos が確かめ済み。失敗しても保存は成功のまま
+					// 所有権は syncCellarEntryPhotos が確かめ済み。失敗しても保存は成功のまま
 					await recordPhotoFingerprints(
 						session.user.id,
 						parsePhotoFingerprintsField(

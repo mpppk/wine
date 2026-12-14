@@ -758,7 +758,7 @@ export function dedupeWineListItems(items: WineListItem[]): DedupeResult {
 	return { items: out, mergedCount: items.length - out.length };
 }
 
-/** 既存セラーとの突合に使う最小の形(DrunkWineEntry が構造的に適合する)。 */
+/** 既存セラーとの突合に使う最小の形(CellarEntry が構造的に適合する)。 */
 export interface ExistingWineIdentity {
 	id: string;
 	name: string;
