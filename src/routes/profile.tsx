@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { detachPhotoFiles } from "#/components/cellar/photo-picker";
+import { MuseShareCard } from "#/components/settings/MuseShareCard";
 import { PushNotificationCard } from "#/components/settings/PushNotificationCard";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "#/components/ui/card";
@@ -243,6 +244,7 @@ function ProfilePage() {
 			<LabelEngineCard />
 			<ReasoningEffortCard />
 			<PushNotificationCard />
+			<MuseShareCard />
 			<PlanCard />
 			<CreditCard />
 		</main>

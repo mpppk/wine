@@ -1,0 +1,17 @@
+Wine Nibo を Muse に登録する手順
+
+ユーザーがワインアプリの登録を依頼した場合は、Wine Nibo をカスタムコネクターとして Muse に追加してください。既に同じ接続先が登録されていれば、まずその接続を確認してください。
+
+1. 接続先を確認する
+MCP サーバー（Streamable HTTP）と OAuth の resource は https://wine.nibo.sh/api/mcp です。
+https://wine.nibo.sh/.well-known/oauth-protected-resource を読み、認可サーバーのメタデータ https://wine.nibo.sh/.well-known/oauth-authorization-server/api/auth から登録・認可・トークンの各エンドポイントを取得してください。
+HTTP クライアントには識別可能な User-Agent（例 muse-wine-nibo-mcp-client/0.1）を設定してください。
+
+2. ユーザーの許可を得る
+OAuth 2.0 の動的クライアント登録（DCR）を利用し、Muse が指定するコールバック URL を登録してください。クライアント ID は登録結果を使います。認可コードフローと PKCE（S256）を使用してください。
+要求するスコープは openid profile email offline_access wine:read wine:write wine:ai です。プロフィールとマイセラーの参照、記録の追加・更新、クレジットを消費する AI への質問、継続的なアクセスが可能になります。書き込みや AI 利用はユーザーが依頼したときに限ってください。
+Muse の連携ボタンを表示し、ユーザー自身に wine.nibo.sh でログインして権限を確認してもらってください。パスワード、認可コード、トークンをチャットに貼り付けるよう求めないでください。
+
+3. 接続を確認する
+認可後に MCP を初期化し、tools/list で利用できるツールを確認してください。list_wine_regions で公開されている産地名を一つ取得し、接続結果とともにユーザーに伝えてください。確認のために個人データの参照、書き込み、AI クレジットの消費は必要ありません。
+失敗した場合は、権限を追加せず、失敗した段階と HTTP ステータスを秘密情報を除いて伝えてください。
