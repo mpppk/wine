@@ -45,7 +45,7 @@
 		"@sentry/cli"
 	],
 	"overrides": {
-		"adm-zip": "0.6.1",
+		"adm-zip": "0.7.2",
 		"image-size": "2.3.0",
 		"sharp": "0.35.6",
 		"miniflare>undici": "7.30.1",
